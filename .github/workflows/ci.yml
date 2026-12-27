@@ -21,7 +21,7 @@ jobs:
       - name: Run Rust unit tests
         run: cargo test --manifest-path packages/scanner-wasm/Cargo.toml
       - name: Build WASM release binary
-        run: node scripts/build-wasm.mjs --force
+        run: node scripts/build-wasm.ts --force
       - name: Upload built WASM artifact
         uses: actions/upload-artifact@v4
         with:

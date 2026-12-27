@@ -4,6 +4,7 @@ coverage/
 .DS_Store
 *.log
 packages/gui/src-tauri/target/
+packages/gui/src-tauri/sidecar-stage/
 packages/gui/dist/
 packages/scanner-wasm/target/
 packages/core/wasm/

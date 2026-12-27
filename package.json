@@ -11,10 +11,10 @@
     "packages/*"
   ],
   "scripts": {
-    "build:wasm": "node scripts/build-wasm.mjs",
-    "build:wasm:force": "node scripts/build-wasm.mjs --force",
+    "build:wasm": "node scripts/build-wasm.ts",
+    "build:wasm:force": "node scripts/build-wasm.ts --force",
     "build": "npm run build:wasm && npm run build -w @sw-auditor/core && npm run build -w @sw-auditor/tui && npm run build -w @sw-auditor/gui",
-    "typecheck": "npm run typecheck -w @sw-auditor/core && npm run typecheck -w @sw-auditor/tui && npm run typecheck -w @sw-auditor/gui",
+    "typecheck": "tsc -p scripts/tsconfig.json --noEmit && npm run typecheck -w @sw-auditor/core && npm run typecheck -w @sw-auditor/tui && npm run typecheck -w @sw-auditor/gui",
     "lint": "biome lint",
     "lint:fix": "biome check --write",
     "format:check": "biome format",
@@ -25,7 +25,8 @@
     "test:fixtures": "npm run build:wasm && vitest run packages/core/tests/fixtures",
     "test:corpus": "npm run build:wasm && vitest run packages/core/tests/corpus",
     "start": "node packages/tui/dist/index.js",
-    "gui:dev": "npm run build:wasm && npm run tauri:dev -w @sw-auditor/gui",
+    "stage:sidecar": "node scripts/stage-sidecar.ts",
+    "gui:dev": "npm run build:wasm && npm run build -w @sw-auditor/core && npm run stage:sidecar && npm run tauri:dev -w @sw-auditor/gui",
     "gui:build": "npm run build:wasm && npm run build -w @sw-auditor/core && npm run tauri:build -w @sw-auditor/gui"
   },
   "devDependencies": {

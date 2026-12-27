@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "node ../../scripts/stage-sidecar.ts && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -27,8 +27,7 @@
     "active": true,
     "targets": "all",
     "resources": {
-      "../../core/dist": "sidecar/dist",
-      "../../core/wasm/sw_scanner_wasm.wasm": "sidecar/wasm/sw_scanner_wasm.wasm"
+      "sidecar-stage": "sidecar"
     },
     "icon": [
       "icons/32x32.png",

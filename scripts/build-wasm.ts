@@ -20,7 +20,7 @@ const outWasmPath = path.join(outDir, "sw_scanner_wasm.wasm");
 
 const force = process.argv.includes("--force");
 
-function getLatestSourceMtimeMs() {
+function getLatestSourceMtimeMs(): number {
   const pathsToCheck = [
     manifestPath,
     path.join(crateDir, "Cargo.lock"),
@@ -41,13 +41,27 @@ function getLatestSourceMtimeMs() {
   return latest;
 }
 
-function resolveCargoBin() {
+function resolveCargoBin(): string | null {
   const exe = process.platform === "win32" ? "cargo.exe" : "cargo";
   const probe = spawnSync(exe, ["--version"], { stdio: "ignore" });
   if (probe.status === 0) return exe;
 
-  const fallback = path.join(os.homedir(), ".cargo", "bin", exe);
-  if (fs.existsSync(fallback)) return fallback;
+  const home = os.homedir();
+  const miseData =
+    process.env.MISE_DATA_DIR ||
+    (process.env.XDG_DATA_HOME
+      ? path.join(process.env.XDG_DATA_HOME, "mise")
+      : path.join(home, ".local", "share", "mise"));
+  const asdfData = process.env.ASDF_DATA_DIR || path.join(home, ".asdf");
+
+  const fallbacks = [
+    path.join(miseData, "shims", exe),
+    path.join(asdfData, "shims", exe),
+    path.join(home, ".cargo", "bin", exe)
+  ];
+  for (const candidate of fallbacks) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
 
   return null;
 }

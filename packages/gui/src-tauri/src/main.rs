@@ -82,13 +82,43 @@ fn probe_node_version(node_path: &Path) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-fn parse_node_major(version: &str) -> Option<u32> {
-    version
-        .trim()
-        .trim_start_matches('v')
-        .split('.')
+fn parse_semver(version: &str) -> Option<(u32, u32, u32)> {
+    let cleaned = version.trim().trim_start_matches('v');
+    let mut parts = cleaned.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts
         .next()
-        .and_then(|m| m.parse::<u32>().ok())
+        .and_then(|s| s.split('-').next())
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    let patch = parts
+        .next()
+        .and_then(|s| s.split('-').next())
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+fn collect_versioned_node_bins(base_dir: &Path, exe_name: &str) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(base_dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<((u32, u32, u32), PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let dir_name = entry.file_name();
+        let ver = parse_semver(&dir_name.to_string_lossy()).unwrap_or((0, 0, 0));
+        let bin_candidate = entry.path().join("bin").join(exe_name);
+        if bin_candidate.is_file() {
+            found.push((ver, bin_candidate));
+            continue;
+        }
+        let direct_candidate = entry.path().join(exe_name);
+        if direct_candidate.is_file() {
+            found.push((ver, direct_candidate));
+        }
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.into_iter().map(|(_, p)| p).collect()
 }
 
 fn resolve_node_binary() -> (Result<(PathBuf, String), String>, Vec<String>) {
@@ -96,9 +126,17 @@ fn resolve_node_binary() -> (Result<(PathBuf, String), String>, Vec<String>) {
     let mut candidates: Vec<PathBuf> = Vec::new();
     let exe_name = if cfg!(windows) { "node.exe" } else { "node" };
 
+    // 1. Explicit user override always wins if valid (>= 22)
     if let Ok(custom) = std::env::var("SW_AUDITOR_NODE_BIN") {
         let p = PathBuf::from(custom);
         searched.push(format!("SW_AUDITOR_NODE_BIN={}", p.display()));
+        if p.is_file() {
+            if let Ok(ver) = probe_node_version(&p) {
+                if parse_semver(&ver).map(|(m, _, _)| m).unwrap_or(0) >= 22 {
+                    return (Ok((p, ver)), searched);
+                }
+            }
+        }
         candidates.push(p);
     }
 
@@ -116,31 +154,42 @@ fn resolve_node_binary() -> (Result<(PathBuf, String), String>, Vec<String>) {
     }
 
     if let Some(home) = home_dir() {
+        // Scan version-manager install directories directly (sorted newest semver first)
+        // so desktop launchers / AppImages find pinned Node 26+ even outside the repo cwd.
+        let mise_data = std::env::var_os("MISE_DATA_DIR")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("XDG_DATA_HOME").map(|d| PathBuf::from(d).join("mise"))
+            })
+            .unwrap_or_else(|| home.join(".local/share/mise"));
+        let asdf_data = std::env::var_os("ASDF_DATA_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".asdf"));
+        let nvm_dir = std::env::var_os("NVM_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".nvm"));
+
+        for version_root in [
+            mise_data.join("installs/node"),
+            asdf_data.join("installs/nodejs"),
+            nvm_dir.join("versions/node"),
+        ] {
+            for p in collect_versioned_node_bins(&version_root, exe_name) {
+                searched.push(p.display().to_string());
+                candidates.push(p);
+            }
+        }
+
         let user_paths = [
-            home.join(".local/bin").join(exe_name),
+            mise_data.join("shims").join(exe_name),
+            asdf_data.join("shims").join(exe_name),
             home.join(".volta/bin").join(exe_name),
             home.join(".fnm/current/bin").join(exe_name),
-            home.join(".asdf/shims").join(exe_name),
+            home.join(".local/bin").join(exe_name),
         ];
         for p in user_paths {
             searched.push(p.display().to_string());
             candidates.push(p);
-        }
-
-        // Check ~/.nvm/versions/node/v*/bin/node (newest version first)
-        let nvm_dir = home.join(".nvm/versions/node");
-        if let Ok(entries) = std::fs::read_dir(&nvm_dir) {
-            let mut nvm_bins: Vec<PathBuf> = entries
-                .flatten()
-                .map(|e| e.path().join("bin").join(exe_name))
-                .filter(|p| p.is_file())
-                .collect();
-            nvm_bins.sort();
-            nvm_bins.reverse();
-            for p in nvm_bins {
-                searched.push(p.display().to_string());
-                candidates.push(p);
-            }
         }
     }
 
@@ -153,6 +202,7 @@ fn resolve_node_binary() -> (Result<(PathBuf, String), String>, Vec<String>) {
     }
 
     let mut seen = std::collections::HashSet::new();
+    let mut best_compat: Option<((u32, u32, u32), PathBuf, String)> = None;
     let mut fallback_old: Option<(PathBuf, String)> = None;
     let mut last_probe_err: Option<String> = None;
 
@@ -162,11 +212,21 @@ fn resolve_node_binary() -> (Result<(PathBuf, String), String>, Vec<String>) {
         }
         match probe_node_version(&candidate) {
             Ok(ver) => {
-                // Prefer Node >= 22 (has built-in node:sqlite; target is v26.14.0+)
-                if parse_node_major(&ver).unwrap_or(0) >= 22 {
+                let semver = parse_semver(&ver).unwrap_or((0, 0, 0));
+                // Strongly prefer target Node >= 26.x (pinned in .tool-versions / mise.toml)
+                if semver.0 >= 26 {
                     return (Ok((candidate, ver)), searched);
                 }
-                if fallback_old.is_none() {
+                // Keep highest compatible Node 22..25 (has built-in node:sqlite) as fallback
+                if semver.0 >= 22 {
+                    let is_newer = best_compat
+                        .as_ref()
+                        .map(|(best_v, _, _)| semver > *best_v)
+                        .unwrap_or(true);
+                    if is_newer {
+                        best_compat = Some((semver, candidate, ver));
+                    }
+                } else if fallback_old.is_none() {
                     fallback_old = Some((candidate, ver));
                 }
             }
@@ -176,10 +236,14 @@ fn resolve_node_binary() -> (Result<(PathBuf, String), String>, Vec<String>) {
         }
     }
 
+    if let Some((_, compat_bin, compat_ver)) = best_compat {
+        return (Ok((compat_bin, compat_ver)), searched);
+    }
+
     if let Some((old_bin, old_ver)) = fallback_old {
         return (
             Err(format!(
-                "Found Node.js {old_ver} at {}, but Node.js v22.5+ (v26.14.0 LTS recommended) is required for built-in node:sqlite. Set SW_AUDITOR_NODE_BIN to your Node 26 binary.",
+                "Found Node.js {old_ver} at {}, but Node.js v26.14.0+ (pinned in .tool-versions / mise.toml) is required. Install via `mise install` or `asdf install`, or set SW_AUDITOR_NODE_BIN.",
                 old_bin.display()
             )),
             searched,
@@ -191,7 +255,7 @@ fn resolve_node_binary() -> (Result<(PathBuf, String), String>, Vec<String>) {
         .unwrap_or_default();
     (
         Err(format!(
-            "Could not find a working Node.js (v26.14.0+) executable. Desktop AppImage launchers often omit ~/.local/bin or nvm from PATH. Set SW_AUDITOR_NODE_BIN=/path/to/node.{extra}"
+            "Could not find a working Node.js (v26.14.0+) executable. Install via `mise install` or `asdf install`, or set SW_AUDITOR_NODE_BIN=/path/to/node.{extra}"
         )),
         searched,
     )
@@ -207,12 +271,20 @@ fn resolve_sidecar_script(resource_dir: Option<&Path>) -> (Result<PathBuf, Strin
         candidates.push(p);
     }
 
-    // 1. Tauri bundled resource directory (when packaged)
+    // 1. Tauri bundled resource directory (only when packaged with sidecar/node_modules)
     if let Some(res) = resource_dir {
+        let bundled_nm = res.join("sidecar/node_modules");
         for rel in ["sidecar/dist/rpc/stdio-server.js", "sidecar/stdio-server.js"] {
             let p = res.join(rel);
-            searched.push(format!("resource_dir: {}", p.display()));
-            candidates.push(p);
+            if bundled_nm.is_dir() {
+                searched.push(format!("resource_dir: {}", p.display()));
+                candidates.push(p);
+            } else {
+                searched.push(format!(
+                    "resource_dir (skipped, missing sidecar/node_modules): {}",
+                    p.display()
+                ));
+            }
         }
     }
 
@@ -363,8 +435,11 @@ fn build_hints(
     if joined_err.contains("node:sqlite") || joined_err.contains("ERR_UNKNOWN_BUILTIN_MODULE") {
         hints.push("The detected Node.js binary is too old for built-in `node:sqlite`. Point SW_AUDITOR_NODE_BIN to Node.js v26.14.0+.".to_string());
     }
-    if joined_err.contains("NODE_MODULE_VERSION") || joined_err.contains("classic-level") {
-        hints.push("Native addon ABI mismatch with the detected Node.js version. Run `npm install` using the same Node.js v26 binary.".to_string());
+    if joined_err.contains("ERR_MODULE_NOT_FOUND") || joined_err.contains("Cannot find package") {
+        hints.push("The sidecar runtime dependencies (`node_modules`) are missing from the bundle. Rebuild the desktop app with `npm run gui:build` (which runs `scripts/stage-sidecar.ts`), or run `npm install` in the repository.".to_string());
+    }
+    if joined_err.contains("NODE_MODULE_VERSION") || joined_err.contains("ERR_DLOPEN_FAILED") {
+        hints.push("Native addon ABI mismatch with the detected Node.js version. Run `npm install` using the same Node.js binary.".to_string());
     }
     if hints.is_empty() && !stderr.is_empty() {
         hints.push("Inspect the sidecar stderr output above or run `node packages/core/dist/rpc/stdio-server.js` in a terminal to reproduce.".to_string());

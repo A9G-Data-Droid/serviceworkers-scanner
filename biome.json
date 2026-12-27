@@ -12,7 +12,7 @@
       "packages/gui/src/**/*.tsx",
       "packages/gui/tests/**/*.ts",
       "packages/gui/tests/**/*.tsx",
-      "scripts/**/*.mjs",
+      "scripts/**/*.ts",
       "vitest.config.ts"
     ]
   },

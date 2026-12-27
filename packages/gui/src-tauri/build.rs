@@ -6,6 +6,8 @@ fn main() {
     // locate packages/core/dist/rpc/stdio-server.js when launched from /tmp/.mount_* or $HOME.
     if let Ok(manifest_dir) = std::env::var("CARGO_MANIFEST_DIR") {
         let p = PathBuf::from(&manifest_dir);
+        // Ensure Tauri's bundled resource directory exists during `cargo check` / `tauri dev`
+        let _ = std::fs::create_dir_all(p.join("sidecar-stage"));
         if let Some(workspace_root) = p.parent().and_then(|d| d.parent()).and_then(|d| d.parent()) {
             println!(
                 "cargo:rustc-env=SW_AUDITOR_BUILD_WORKSPACE={}",
