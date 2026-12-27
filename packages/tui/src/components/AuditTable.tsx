@@ -63,11 +63,11 @@ export const AuditTable: React.FC<AuditTableProps> = ({
       <Box>
         <Text bold color="white">
           {
-            "SEL THREAT      SCR BROWSER           ORIGIN / SCOPE                         SCRIPTS BLOCK"
+            "SEL THREAT      SCR BG  BROWSER          ORIGIN / SCOPE                     SCRIPTS BLOCK"
           }
         </Text>
       </Box>
-      <Text dimColor>{"─".repeat(92)}</Text>
+      <Text dimColor>{"─".repeat(90)}</Text>
 
       {visible.map((worker, offset) => {
         const idx = start + offset;
@@ -83,11 +83,12 @@ export const AuditTable: React.FC<AuditTableProps> = ({
 
         const threatLabel = padRight(worker.scan.threatLevel, 11);
         const scoreLabel = String(worker.scan.score).padStart(3, " ");
-        const browserLabel = padRight(`${worker.registration.browserName}`, 18);
+        const browserLabel = padRight(`${worker.registration.browserName}`, 16);
         const displayOrigin = worker.registration.extensionInfo
           ? `[EXT] ${worker.registration.extensionInfo.name} (${worker.registration.extensionInfo.id.slice(0, 8)}…)`
           : worker.registration.scopeUrl || worker.registration.origin;
-        const originLabel = padRight(displayOrigin, 40);
+        const originLabel = padRight(displayOrigin, 34);
+        const bgLabel = worker.scan.runsInBackground ? "BG " : "-  ";
         const scriptsLabel = padRight(
           `${worker.registration.scripts.length} (${worker.scan.findings.length}f)`,
           8
@@ -115,10 +116,13 @@ export const AuditTable: React.FC<AuditTableProps> = ({
               <Text inverse={isCursor} bold color={threatColor(worker.scan.threatLevel)}>
                 {threatLabel}
               </Text>
-              <Text inverse={isCursor}>
-                {" "}
-                {scoreLabel}
-                {"  "}
+              <Text inverse={isCursor}> {scoreLabel} </Text>
+              <Text
+                inverse={isCursor}
+                bold={worker.scan.runsInBackground}
+                color={worker.scan.runsInBackground ? "yellowBright" : "gray"}
+              >
+                {bgLabel}
               </Text>
               <Text inverse={isCursor} color="cyan">
                 {browserLabel}

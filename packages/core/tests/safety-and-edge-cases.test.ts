@@ -15,6 +15,7 @@ import {
   originToGeckoStorageDirName,
   purgeFirefoxCachesSqlite,
   restoreQuarantineEntry,
+  SCAN_CACHE_SCHEMA_VERSION,
   ServiceWorkerAuditor,
   type ServiceWorkerRegistration,
   scanRegistrationsInParallel,
@@ -311,12 +312,12 @@ describe("Safety Guards, Edge Cases & Worker Pool Concurrency", () => {
     await fs.writeFile(
       scanCachePath,
       JSON.stringify({
-        schemaVersion: "rust-oxc-wasm-v6",
+        schemaVersion: SCAN_CACHE_SCHEMA_VERSION,
         updatedAt: new Date().toISOString(),
         entries: {
           "sentinel-key": {
             cacheKey: "sentinel-key",
-            schemaVersion: "rust-oxc-wasm-v6",
+            schemaVersion: SCAN_CACHE_SCHEMA_VERSION,
             cachedAt: new Date().toISOString(),
             scan: {
               score: 0,
@@ -326,6 +327,8 @@ describe("Safety Guards, Edge Cases & Worker Pool Concurrency", () => {
               metrics: {},
               benignDampingApplied: false,
               benignFrameworks: [],
+              runsInBackground: false,
+              backgroundTriggers: [],
               scannedAt: new Date().toISOString()
             },
             deobfuscatedBySha256: {}

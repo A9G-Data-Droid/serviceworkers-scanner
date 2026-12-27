@@ -22,6 +22,7 @@ export interface WasmAnalyzeScriptResult {
   findings: ScanFinding[];
   urls: string[];
   ips: string[];
+  backgroundTriggers: string[];
 }
 
 export interface WasmSimpleCacheResult {

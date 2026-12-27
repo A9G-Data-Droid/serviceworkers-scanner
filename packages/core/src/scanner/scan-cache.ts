@@ -8,7 +8,7 @@ import type { ScanResult, ServiceWorkerRegistration } from "../types/index.js";
  * Bump this constant whenever scanner probes, rules, deobfuscator, or scoring weights change
  * so stale cached results are automatically invalidated.
  */
-export const SCAN_CACHE_SCHEMA_VERSION = "rust-oxc-wasm-v6";
+export const SCAN_CACHE_SCHEMA_VERSION = "rust-oxc-wasm-v7";
 
 const MAX_PERSISTED_ENTRIES = 1500;
 const MAX_CACHED_DEOB_CHARS = 256 * 1024;

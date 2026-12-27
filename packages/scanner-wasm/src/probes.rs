@@ -13,6 +13,56 @@ pub struct ProbeOutput {
     pub findings: Vec<ScanFinding>,
     pub urls: Vec<String>,
     pub ips: Vec<String>,
+    pub background_triggers: Vec<String>,
+}
+
+/// Service Worker event names that can wake and execute the worker when you are NOT on the website.
+fn is_background_sw_event(event_name: &str) -> bool {
+    matches!(
+        event_name,
+        "push"
+            | "pushsubscriptionchange"
+            | "sync"
+            | "periodicsync"
+            | "backgroundfetchsuccess"
+            | "backgroundfetchfail"
+            | "backgroundfetchabort"
+            | "backgroundfetchclick"
+            | "notificationclick"
+            | "notificationclose"
+            | "canmakepayment"
+            | "paymentrequest"
+    )
+}
+
+/// Detects MV3 browser extension APIs that wake/run an extension Service Worker in the background
+/// independently of visiting any specific website.
+fn classify_extension_background_listener(callee: &str) -> Option<&'static str> {
+    if !callee.ends_with(".addListener") {
+        return None;
+    }
+    let rest = callee
+        .strip_prefix("chrome.")
+        .or_else(|| callee.strip_prefix("browser."))?;
+    if rest.starts_with("alarms.onAlarm.") {
+        return Some("ext:alarms");
+    }
+    if rest.starts_with("runtime.onStartup.") {
+        return Some("ext:onStartup");
+    }
+    if rest.starts_with("webRequest.") {
+        return Some("ext:webRequest");
+    }
+    if rest.starts_with("webNavigation.") {
+        return Some("ext:webNavigation");
+    }
+    if rest.starts_with("tabs.") {
+        return Some("ext:tabs");
+    }
+    if rest.starts_with("idle.") {
+        return Some("ext:idle");
+    }
+    None
 }
 
 fn extract_origin(url: &str) -> Option<String> {
@@ -188,6 +238,7 @@ pub fn run_sw_probes(
             findings: Vec::new(),
             urls: urls.into_iter().collect(),
             ips: ips.into_iter().collect(),
+            background_triggers: Vec::new(),
         };
     }
 
@@ -207,6 +258,7 @@ pub fn run_sw_probes(
         loop_depth: 0,
         findings: Vec::new(),
         emitted_keys: HashSet::new(),
+        background_triggers: HashSet::new(),
         reads_sensitive: false,
         sensitive_indicators: Vec::new(),
         outbound_calls: Vec::new(),
@@ -216,10 +268,14 @@ pub fn run_sw_probes(
     visitor.visit_program(&parsed.program);
     visitor.finalize();
 
+    let mut bg: Vec<String> = visitor.background_triggers.into_iter().collect();
+    bg.sort();
+
     ProbeOutput {
         findings: visitor.findings,
         urls: urls.into_iter().collect(),
         ips: ips.into_iter().collect(),
+        background_triggers: bg,
     }
 }
 
@@ -397,6 +453,7 @@ struct SwProbeVisitor<'a> {
     loop_depth: usize,
     findings: Vec<ScanFinding>,
     emitted_keys: HashSet<String>,
+    background_triggers: HashSet<String>,
     reads_sensitive: bool,
     sensitive_indicators: Vec<String>,
     outbound_calls: Vec<OutboundCall>,
@@ -597,17 +654,18 @@ impl<'a> Visit<'a> for SwProbeVisitor<'a> {
             );
         }
 
-        // Check self.onfetch / self.onpush / self.onmessage handler assignment
+        // Check self.onfetch / self.onpush / self.onperiodicsync / self.onsync etc. handler assignment
         let lower = left.to_ascii_lowercase();
         let ev = lower.strip_prefix("on").and_then(|s| {
-            matches!(
-                s,
-                "fetch" | "push" | "message" | "install" | "activate" | "sync" | "notificationclick"
-            )
+            (matches!(s, "fetch" | "message" | "install" | "activate")
+                || is_background_sw_event(s))
             .then_some(s.to_string())
         });
 
         if let Some(ev_name) = ev {
+            if is_background_sw_event(&ev_name) {
+                self.background_triggers.insert(ev_name.clone());
+            }
             self.event_stack.push(ev_name);
             walk::walk_assignment_expression(self, expr);
             self.event_stack.pop();
@@ -741,7 +799,7 @@ impl<'a> Visit<'a> for SwProbeVisitor<'a> {
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         let callee = resolve_callee_expr(&call.callee, &self.strings, &self.aliases);
 
-        // Track enclosing addEventListener("push"|"fetch"|...)
+        // Track enclosing addEventListener("push"|"fetch"|"periodicsync"|...)
         let mut pushed_event = false;
         if (callee == "addEventListener" || callee.ends_with(".addEventListener"))
             && call.arguments.len() >= 2
@@ -750,9 +808,21 @@ impl<'a> Visit<'a> for SwProbeVisitor<'a> {
                 .as_expression()
                 .and_then(|e| eval_static_string(e, &self.strings))
             {
-                self.event_stack.push(ev.to_ascii_lowercase());
+                let ev_lower = ev.to_ascii_lowercase();
+                if is_background_sw_event(&ev_lower) {
+                    self.background_triggers.insert(ev_lower.clone());
+                }
+                self.event_stack.push(ev_lower);
                 pushed_event = true;
             }
+        }
+
+        // Detect Firebase/Push SDK background message handlers and MV3 extension background listeners
+        if callee == "onBackgroundMessage" || callee.ends_with(".onBackgroundMessage") {
+            self.background_triggers
+                .insert("push:onBackgroundMessage".to_string());
+        } else if let Some(ext_trigger) = classify_extension_background_listener(&callee) {
+            self.background_triggers.insert(ext_trigger.to_string());
         }
 
         // Track timer loops for debugger checks
@@ -1196,5 +1266,52 @@ mod tests {
             "raw",
         );
         assert!(bad.findings.iter().any(|f| f.rule_id == "sw-credential-exfil"));
+    }
+
+    #[test]
+    fn detects_offsite_background_triggers_without_false_positives() {
+        let onsite_only = r#"
+            // Comment mentioning push, sync, periodicsync should not trigger
+            const items = [];
+            items.push("hello");
+            self.addEventListener("install", () => {});
+            self.addEventListener("fetch", (e) => e.respondWith(fetch(e.request)));
+        "#;
+        let onsite_out = run_sw_probes(
+            "https://onsite.example/sw.js",
+            "https://onsite.example",
+            onsite_only,
+            "raw",
+        );
+        assert!(onsite_out.background_triggers.is_empty());
+
+        let bg_sw = r#"
+            self.addEventListener("push", () => {});
+            self.onperiodicsync = () => {};
+            self.addEventListener("sync", () => {});
+            self.addEventListener("backgroundfetchsuccess", () => {});
+            self.addEventListener("notificationclick", () => {});
+            messaging.onBackgroundMessage(() => {});
+            chrome.alarms.onAlarm.addListener(() => {});
+        "#;
+        let bg_out = run_sw_probes(
+            "https://bg.example/sw.js",
+            "https://bg.example",
+            bg_sw,
+            "raw",
+        );
+        assert!(bg_out.background_triggers.contains(&"push".to_string()));
+        assert!(bg_out.background_triggers.contains(&"periodicsync".to_string()));
+        assert!(bg_out.background_triggers.contains(&"sync".to_string()));
+        assert!(bg_out
+            .background_triggers
+            .contains(&"backgroundfetchsuccess".to_string()));
+        assert!(bg_out
+            .background_triggers
+            .contains(&"notificationclick".to_string()));
+        assert!(bg_out
+            .background_triggers
+            .contains(&"push:onBackgroundMessage".to_string()));
+        assert!(bg_out.background_triggers.contains(&"ext:alarms".to_string()));
     }
 }

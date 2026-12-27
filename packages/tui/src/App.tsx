@@ -26,12 +26,14 @@ export interface AppProps {
   initialReport?: AuditReport;
   scanOptions?: ScanOptions;
   auditor?: ServiceWorkerAuditor;
+  initialBackgroundOnly?: boolean;
 }
 
 export const App: React.FC<AppProps> = ({
   initialReport,
   scanOptions,
-  auditor: providedAuditor
+  auditor: providedAuditor,
+  initialBackgroundOnly = false
 }) => {
   const { exit } = useApp();
   const auditor = useMemo(() => providedAuditor ?? new ServiceWorkerAuditor(), [providedAuditor]);
@@ -46,6 +48,7 @@ export const App: React.FC<AppProps> = ({
 
   const [groupMode, setGroupMode] = useState<GroupMode>("threat");
   const [threatFilter, setThreatFilter] = useState<ThreatFilter>("ALL");
+  const [backgroundOnly, setBackgroundOnly] = useState<boolean>(initialBackgroundOnly);
   const [cursorIndex, setCursorIndex] = useState(0);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
@@ -101,6 +104,9 @@ export const App: React.FC<AppProps> = ({
   const displayedWorkers = useMemo(() => {
     if (!report) return [];
     const filtered = report.workers.filter((w) => {
+      if (backgroundOnly && !w.scan.runsInBackground) {
+        return false;
+      }
       if (threatFilter === "ALL") return true;
       if (threatFilter === "HIGH+") {
         return w.scan.threatLevel === "CRITICAL" || w.scan.threatLevel === "HIGH";
@@ -130,7 +136,7 @@ export const App: React.FC<AppProps> = ({
       if (tlDiff !== 0) return tlDiff;
       return b.scan.score - a.scan.score;
     });
-  }, [report, threatFilter, groupMode]);
+  }, [report, threatFilter, backgroundOnly, groupMode]);
 
   const currentWorker = displayedWorkers[cursorIndex] ?? null;
 
@@ -324,6 +330,10 @@ export const App: React.FC<AppProps> = ({
       );
       setCursorIndex(0);
       setSelectedIds(new Set());
+    } else if (input === "o") {
+      setBackgroundOnly((v) => !v);
+      setCursorIndex(0);
+      setSelectedIds(new Set());
     } else if (input === "c" || key.return) {
       setShowCode((v) => !v);
     } else if (input === "v") {
@@ -373,22 +383,22 @@ export const App: React.FC<AppProps> = ({
           SERVICE WORKER SECURITY AUDITOR (Zero-Browser-Trust Local TUI)
         </Text>
         <Text dimColor>
-          Filter: {threatFilter} | Group: {groupMode}
+          Filter: {threatFilter}
+          {backgroundOnly ? " + OFF-SITE" : ""} | Group: {groupMode}
         </Text>
       </Box>
 
       {summary && (
-        <Box paddingX={1} marginY={0} gap={2}>
-          <Text>
-            Total: <Text bold>{summary.totalWorkers}</Text>
-          </Text>
-          <Text color="red">CRITICAL: {summary.byThreatLevel.CRITICAL}</Text>
-          <Text color="redBright">HIGH: {summary.byThreatLevel.HIGH}</Text>
-          <Text color="yellow">MEDIUM: {summary.byThreatLevel.MEDIUM}</Text>
-          <Text color="cyan">LOW: {summary.byThreatLevel.LOW}</Text>
-          <Text color="magenta">UNEXTRACTED: {summary.byThreatLevel.UNEXTRACTED}</Text>
-          <Text color="green">CLEAN: {summary.byThreatLevel.CLEAN}</Text>
-          <Text color="magenta">Blocked Origins: {summary.blockedOriginsCount}</Text>
+        <Box paddingX={1} marginY={0} gap={1} flexWrap="wrap">
+          <Text>Total:{summary.totalWorkers}</Text>
+          <Text color="red">CRIT:{summary.byThreatLevel.CRITICAL}</Text>
+          <Text color="redBright">HIGH:{summary.byThreatLevel.HIGH}</Text>
+          <Text color="yellow">MED:{summary.byThreatLevel.MEDIUM}</Text>
+          <Text color="cyan">LOW:{summary.byThreatLevel.LOW}</Text>
+          <Text color="magenta">UNEXT:{summary.byThreatLevel.UNEXTRACTED}</Text>
+          <Text color="green">CLEAN:{summary.byThreatLevel.CLEAN}</Text>
+          <Text color="yellowBright">Off-Site(BG): {summary.backgroundWorkersCount}</Text>
+          <Text color="magenta">Blocked:{summary.blockedOriginsCount}</Text>
         </Box>
       )}
 
@@ -435,8 +445,9 @@ export const App: React.FC<AppProps> = ({
       </Box>
       <Box paddingX={1}>
         <Text dimColor>
-          Keys: ↑/↓ Move | Space Select | c Code/Findings | v Raw/Deobf | g Group | f Filter | d
-          Delete | D Delete All | b Block Origin | q Quarantine | r Rescan | Esc Quit
+          Keys: ↑/↓ Move | Space Select | c Code/Findings | v Raw/Deobf | g Group | f Filter | o
+          Off-Site Only | d Delete | D Delete All | b Block Origin | q Quarantine | r Rescan | Esc
+          Quit
         </Text>
       </Box>
     </Box>

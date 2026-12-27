@@ -70,6 +70,7 @@ pub struct AnalyzeScriptOutput {
     pub findings: Vec<ScanFinding>,
     pub urls: Vec<String>,
     pub ips: Vec<String>,
+    pub background_triggers: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]

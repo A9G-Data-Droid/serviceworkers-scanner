@@ -71,6 +71,13 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
         Scope: {registration.scopeUrl} | Script: {registration.scriptUrl}
       </Text>
 
+      {scan.runsInBackground && (
+        <Text color="yellowBright">
+          <Text bold>Runs Off-Site (Background Triggers):</Text>{" "}
+          {scan.backgroundTriggers.join(", ")}
+        </Text>
+      )}
+
       {scan.benignFrameworks.length > 0 && (
         <Text color="cyan">
           Frameworks: {scan.benignFrameworks.join(", ")}

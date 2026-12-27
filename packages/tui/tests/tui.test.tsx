@@ -96,6 +96,8 @@ function makeSampleReport(): AuditReport {
           metrics: {},
           benignDampingApplied: false,
           benignFrameworks: [],
+          runsInBackground: true,
+          backgroundTriggers: ["push"],
           scannedAt: "2026-12-26T12:00:00.000Z"
         },
         isBlockedTier1: false
@@ -143,6 +145,8 @@ function makeSampleReport(): AuditReport {
           metrics: {},
           benignDampingApplied: false,
           benignFrameworks: [],
+          runsInBackground: false,
+          backgroundTriggers: [],
           scannedAt: "2026-12-26T12:00:00.000Z"
         },
         isBlockedTier1: false
@@ -152,7 +156,8 @@ function makeSampleReport(): AuditReport {
       totalWorkers: 2,
       byThreatLevel: { CRITICAL: 1, HIGH: 0, MEDIUM: 0, LOW: 0, CLEAN: 1, UNEXTRACTED: 0 },
       byBrowser: { "Google Chrome": 1, "Mozilla Firefox": 1 },
-      blockedOriginsCount: 0
+      blockedOriginsCount: 0,
+      backgroundWorkersCount: 1
     },
     errors: []
   };
@@ -170,9 +175,21 @@ describe("Interactive TUI & CLI (packages/tui)", () => {
     expect(initial).toContain("https://shadow-c2.example/");
     expect(initial).toContain("Mozilla Firefox");
     expect(initial).toContain("sw-dynamic-eval");
+    expect(initial).toContain("Off-Site(BG): 1");
+    expect(initial).toContain("Runs Off-Site (Background Triggers): push");
 
     // Allow React 18 effects (Ink useInput listener) to mount
     await new Promise((r) => setTimeout(r, 50));
+
+    // Toggle Off-Site Only filter ('o') — hides clean on-site Firefox worker
+    stdin.write("o");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(lastFrame()).toContain("OFF-SITE");
+    expect(lastFrame()).not.toContain("https://docs.example/");
+    // Toggle off again
+    stdin.write("o");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(lastFrame()).toContain("https://docs.example/");
 
     // Toggle grouping to Browser ('g')
     stdin.write("g");
@@ -215,9 +232,10 @@ describe("Interactive TUI & CLI (packages/tui)", () => {
     expect(parsed.profileDirs).toEqual([{ path: "/tmp/custom-profile" }]);
     expect(parsed.noDeobfuscate).toBe(true);
 
-    const delAll = parseCliArgs(["--remove-all", "--block", "--force"]);
+    const delAll = parseCliArgs(["--remove-all", "--block", "--force", "--background-only"]);
     expect(delAll.mode).toBe("remove-all");
     expect(delAll.block).toBe(true);
     expect(delAll.force).toBe(true);
+    expect(delAll.backgroundOnly).toBe(true);
   });
 });

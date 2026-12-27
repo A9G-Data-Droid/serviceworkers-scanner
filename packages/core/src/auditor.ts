@@ -158,10 +158,14 @@ export class ServiceWorkerAuditor {
       UNEXTRACTED: 0
     };
     const byBrowser: Record<string, number> = {};
+    let backgroundWorkersCount = 0;
 
     for (const w of workers) {
       byThreatLevel[w.scan.threatLevel]++;
       byBrowser[w.registration.browserName] = (byBrowser[w.registration.browserName] ?? 0) + 1;
+      if (w.scan.runsInBackground) {
+        backgroundWorkersCount++;
+      }
     }
 
     return {
@@ -174,6 +178,7 @@ export class ServiceWorkerAuditor {
         byThreatLevel,
         byBrowser,
         blockedOriginsCount: params.blockedOriginsCount,
+        backgroundWorkersCount,
         scanCacheHits: params.cacheHits,
         scanCacheMisses: params.cacheMisses,
         durationMs: Math.round(params.durationMs)

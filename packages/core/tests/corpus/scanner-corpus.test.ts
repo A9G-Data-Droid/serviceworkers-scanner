@@ -301,4 +301,38 @@ describe("6-Stage Local Scanner — Precision, Recall & Zero-Network Corpus", ()
     expect(extRes.scan.findings.some((f) => f.ruleId === "rule-exfil-webhook-endpoint")).toBe(true);
     expect(extRes.scan.findings.some((f) => f.ruleId === "rule-ext-csp-header-strip")).toBe(true);
   });
+
+  it("flags Service Workers that can wake and run off-site (push/periodicsync/sync/alarms) without inflating clean scores", async () => {
+    const onsiteOnly = `
+      const arr = [];
+      arr.push("not-a-push-handler");
+      self.addEventListener('install', () => {});
+      self.addEventListener('fetch', (e) => e.respondWith(fetch(e.request)));
+    `;
+    const onsiteRes = await scanSourceCode(onsiteOnly, { origin: "https://onsite.example" });
+    expect(onsiteRes.scan.runsInBackground).toBe(false);
+    expect(onsiteRes.scan.backgroundTriggers).toEqual([]);
+    expect(onsiteRes.scan.threatLevel).toBe("CLEAN");
+
+    const offsiteBenign = `
+      self.addEventListener('push', (e) => {
+        self.registration.showNotification('News', { body: e.data?.text() });
+      });
+      self.addEventListener('periodicsync', (e) => {
+        if (e.tag === 'refresh-feed') e.waitUntil(fetch('/feed.json'));
+      });
+    `;
+    const offsiteRes = await scanSourceCode(offsiteBenign, { origin: "https://news.example" });
+    expect(offsiteRes.scan.runsInBackground).toBe(true);
+    expect(offsiteRes.scan.backgroundTriggers).toEqual(["periodicsync", "push"]);
+    expect(offsiteRes.scan.threatLevel).toBe("CLEAN");
+
+    // Obfuscated off-site push listener is also caught after WASM deobfuscation
+    const obfOffsite = `
+      self.addEventListener("\\x70\\x75\\x73\\x68", () => { console.log("awake"); });
+    `;
+    const obfRes = await scanSourceCode(obfOffsite, { origin: "https://stealth.example" });
+    expect(obfRes.scan.runsInBackground).toBe(true);
+    expect(obfRes.scan.backgroundTriggers).toContain("push");
+  });
 });

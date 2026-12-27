@@ -165,6 +165,10 @@ export interface ScanResult {
   metrics: Record<string, ScriptMetrics>;
   benignDampingApplied: boolean;
   benignFrameworks: string[];
+  /** True when AST analysis detected handlers that wake/execute when you are NOT on the website */
+  runsInBackground: boolean;
+  /** Specific off-site/background wake triggers detected (e.g. "push", "periodicsync", "sync", "ext:alarms") */
+  backgroundTriggers: string[];
   scannedAt: string;
 }
 
@@ -184,6 +188,7 @@ export interface AuditReport {
     byThreatLevel: Record<ThreatLevel, number>;
     byBrowser: Record<string, number>;
     blockedOriginsCount: number;
+    backgroundWorkersCount: number;
     scanCacheHits?: number;
     scanCacheMisses?: number;
     durationMs?: number;

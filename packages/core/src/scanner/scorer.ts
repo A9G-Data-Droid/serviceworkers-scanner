@@ -89,9 +89,12 @@ export function computeScanResult(params: {
   metrics: Record<string, ScriptMetrics>;
   urls: Set<string>;
   ips: Set<string>;
+  backgroundTriggers?: Set<string>;
   registrationOrigin: string;
 }): ScanResult {
   const deduped = deduplicateFindings(params.findings);
+  const backgroundTriggers = Array.from(params.backgroundTriggers ?? []).sort();
+  const runsInBackground = backgroundTriggers.length > 0;
 
   const benignFrameworks = Array.from(
     new Set(Object.values(params.metrics).flatMap((m) => m.detectedFrameworks))
@@ -121,6 +124,8 @@ export function computeScanResult(params: {
       metrics: params.metrics,
       benignDampingApplied: false,
       benignFrameworks,
+      runsInBackground,
+      backgroundTriggers,
       scannedAt: new Date().toISOString()
     };
   }
@@ -200,6 +205,8 @@ export function computeScanResult(params: {
     metrics: params.metrics,
     benignDampingApplied,
     benignFrameworks,
+    runsInBackground,
+    backgroundTriggers,
     scannedAt: new Date().toISOString()
   };
 }

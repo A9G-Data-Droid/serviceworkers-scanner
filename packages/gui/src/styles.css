@@ -147,6 +147,7 @@ tr:hover {
 .pill-CLEAN { background: rgba(34, 197, 94, 0.2); color: var(--clean); }
 .pill-UNEXTRACTED { background: rgba(192, 132, 252, 0.2); color: var(--unextracted); }
 .pill-EXT { background: rgba(56, 189, 248, 0.2); color: var(--accent); }
+.pill-BG { background: rgba(245, 158, 11, 0.22); color: #fbbf24; }
 
 pre.code-block {
   background: #070a0f;
@@ -171,6 +172,15 @@ pre.code-block {
   background: rgba(234, 179, 8, 0.12);
   border: 1px solid var(--medium);
   color: #fef08a;
+  padding: 8px 10px;
+  border-radius: 5px;
+  margin: 8px 0;
+}
+
+.bg-callout {
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid #f59e0b;
+  color: #fde68a;
   padding: 8px 10px;
   border-radius: 5px;
   margin: 8px 0;

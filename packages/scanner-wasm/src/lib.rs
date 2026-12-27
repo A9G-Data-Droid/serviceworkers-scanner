@@ -74,6 +74,7 @@ pub fn analyze_script_native(input: &AnalyzeScriptInput) -> AnalyzeScriptOutput 
 
     let mut urls = HashSet::new();
     let mut ips = HashSet::new();
+    let mut background_triggers = HashSet::new();
 
     // Probes + rules on raw code
     let raw_probes = probes::run_sw_probes(
@@ -85,6 +86,7 @@ pub fn analyze_script_native(input: &AnalyzeScriptInput) -> AnalyzeScriptOutput 
     findings.extend(raw_probes.findings);
     urls.extend(raw_probes.urls);
     ips.extend(raw_probes.ips);
+    background_triggers.extend(raw_probes.background_triggers);
     findings.extend(rules::run_signature_rules(
         &input.script_url,
         &input.code,
@@ -102,12 +104,16 @@ pub fn analyze_script_native(input: &AnalyzeScriptInput) -> AnalyzeScriptOutput 
         findings.extend(deob_probes.findings);
         urls.extend(deob_probes.urls);
         ips.extend(deob_probes.ips);
+        background_triggers.extend(deob_probes.background_triggers);
         findings.extend(rules::run_signature_rules(
             &input.script_url,
             deob,
             "deobfuscated",
         ));
     }
+
+    let mut sorted_bg_triggers: Vec<String> = background_triggers.into_iter().collect();
+    sorted_bg_triggers.sort();
 
     AnalyzeScriptOutput {
         metrics,
@@ -116,6 +122,7 @@ pub fn analyze_script_native(input: &AnalyzeScriptInput) -> AnalyzeScriptOutput 
         findings,
         urls: urls.into_iter().collect(),
         ips: ips.into_iter().collect(),
+        background_triggers: sorted_bg_triggers,
     }
 }
 

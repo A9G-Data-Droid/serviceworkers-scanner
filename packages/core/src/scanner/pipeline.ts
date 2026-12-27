@@ -34,6 +34,7 @@ export async function scanServiceWorkerRegistration(
   const metricsByUrl: Record<string, ScriptMetrics> = {};
   const allUrls = new Set<string>();
   const allIps = new Set<string>();
+  const allBackgroundTriggers = new Set<string>();
 
   for (const script of registration.scripts) {
     scanSingleScript(
@@ -43,7 +44,8 @@ export async function scanServiceWorkerRegistration(
       allFindings,
       metricsByUrl,
       allUrls,
-      allIps
+      allIps,
+      allBackgroundTriggers
     );
   }
 
@@ -53,6 +55,7 @@ export async function scanServiceWorkerRegistration(
     metrics: metricsByUrl,
     urls: allUrls,
     ips: allIps,
+    backgroundTriggers: allBackgroundTriggers,
     registrationOrigin: registration.origin
   });
 }
@@ -64,7 +67,8 @@ function scanSingleScript(
   allFindings: ScanFinding[],
   metricsByUrl: Record<string, ScriptMetrics>,
   allUrls: Set<string>,
-  allIps: Set<string>
+  allIps: Set<string>,
+  allBackgroundTriggers: Set<string>
 ): void {
   const code = script.rawCode;
   if (!code || code.trim().length === 0) return;
@@ -81,6 +85,9 @@ function scanSingleScript(
   allFindings.push(...wasmRes.findings);
   for (const u of wasmRes.urls) allUrls.add(u);
   for (const ip of wasmRes.ips) allIps.add(ip);
+  for (const trigger of wasmRes.backgroundTriggers ?? []) {
+    allBackgroundTriggers.add(trigger);
+  }
 
   let deobCode: string | null = null;
   if (wasmRes.deobfuscationApplied && wasmRes.deobfuscatedCode) {

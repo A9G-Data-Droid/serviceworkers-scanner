@@ -19,6 +19,39 @@ import type {
 
 const columnHelper = createColumnHelper<AuditedWorkerView>();
 
+const BACKGROUND_TRIGGER_DESCRIPTIONS: Record<string, string> = {
+  push: "Web Push — remote server can wake this script at any time while the browser is open",
+  "push:onBackgroundMessage":
+    "Push SDK (onBackgroundMessage) — wakes in the background when a push message arrives",
+  pushsubscriptionchange:
+    "Push Subscription Change — wakes in the background when push keys rotate",
+  periodicsync:
+    "Periodic Background Sync — wakes on a recurring background timer even with no tab open",
+  sync: "Background Sync — wakes in the background after you close the site (e.g. on network change)",
+  backgroundfetchsuccess:
+    "Background Fetch — continues downloading and runs code after you leave the site",
+  backgroundfetchfail: "Background Fetch — runs failure handler after you leave the site",
+  backgroundfetchabort: "Background Fetch — runs abort handler after you leave the site",
+  backgroundfetchclick: "Background Fetch — wakes from background download UI",
+  notificationclick: "Notification Click — wakes when clicking a browser/OS notification",
+  notificationclose: "Notification Close — wakes when dismissing a browser/OS notification",
+  canmakepayment: "Payment Handler — wakes during checkout on other websites",
+  paymentrequest: "Payment Handler — wakes to process payment requests on other websites",
+  "ext:alarms": "Extension Alarms — wakes on a recurring schedule regardless of open sites",
+  "ext:onStartup": "Extension Startup — runs automatically whenever the browser starts",
+  "ext:webRequest": "Extension WebRequest — observes/intercepts network traffic across sites",
+  "ext:webNavigation": "Extension WebNavigation — wakes on navigation events across tabs",
+  "ext:tabs": "Extension Tabs — wakes on tab activity across all browsing",
+  "ext:idle": "Extension Idle — wakes on system idle/active state changes"
+};
+
+function describeBackgroundTrigger(trigger: string): string {
+  return (
+    BACKGROUND_TRIGGER_DESCRIPTIONS[trigger] ??
+    "Registers a background/off-site event handler that can wake without the site open"
+  );
+}
+
 export const App: React.FC = () => {
   const [report, setReport] = useState<AuditReportView | null>(null);
   const [quarantine, setQuarantine] = useState<QuarantineEntryView[]>([]);
@@ -27,6 +60,7 @@ export const App: React.FC = () => {
 
   const [browserFilter, setBrowserFilter] = useState<string>("ALL");
   const [threatFilter, setThreatFilter] = useState<string>("ALL");
+  const [backgroundFilter, setBackgroundFilter] = useState<"ALL" | "BACKGROUND" | "ONSITE">("ALL");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [inspectedId, setInspectedId] = useState<string | null>(null);
   const [inspectedScriptIdx, setInspectedScriptIdx] = useState<number>(0);
@@ -125,9 +159,15 @@ export const App: React.FC = () => {
       if (threatFilter !== "ALL" && w.scan.threatLevel !== (threatFilter as ThreatLevel)) {
         return false;
       }
+      if (backgroundFilter === "BACKGROUND" && !w.scan.runsInBackground) {
+        return false;
+      }
+      if (backgroundFilter === "ONSITE" && w.scan.runsInBackground) {
+        return false;
+      }
       return true;
     });
-  }, [report, browserFilter, threatFilter]);
+  }, [report, browserFilter, threatFilter, backgroundFilter]);
 
   const inspectedWorker = useMemo(
     () =>
@@ -135,17 +175,35 @@ export const App: React.FC = () => {
     [filteredWorkers, inspectedId]
   );
 
+  const allFilteredSelected =
+    filteredWorkers.length > 0 && filteredWorkers.every((w) => selectedIds.has(w.registration.id));
+
   const columns = useMemo(
     () => [
       columnHelper.display({
         id: "select",
-        header: "Sel",
+        header: () => (
+          <input
+            type="checkbox"
+            title="Select / deselect all filtered Service Workers"
+            checked={allFilteredSelected}
+            onChange={(e) => {
+              e.stopPropagation();
+              if (allFilteredSelected) {
+                setSelectedIds(new Set());
+              } else {
+                setSelectedIds(new Set(filteredWorkers.map((w) => w.registration.id)));
+              }
+            }}
+          />
+        ),
         cell: ({ row }) => {
           const id = row.original.registration.id;
           return (
             <input
               type="checkbox"
               checked={selectedIds.has(id)}
+              onClick={(e) => e.stopPropagation()}
               onChange={() => {
                 setSelectedIds((prev) => {
                   const next = new Set(prev);
@@ -162,6 +220,25 @@ export const App: React.FC = () => {
         id: "threatLevel",
         header: "Threat",
         cell: (info) => <span className={`pill pill-${info.getValue()}`}>{info.getValue()}</span>
+      }),
+      columnHelper.accessor((row) => (row.scan.runsInBackground ? 1 : 0), {
+        id: "runsInBackground",
+        header: "Off-Site",
+        cell: ({ row }) => {
+          const { runsInBackground, backgroundTriggers } = row.original.scan;
+          if (!runsInBackground) {
+            return <span style={{ color: "var(--muted)" }}>—</span>;
+          }
+          return (
+            <div title={backgroundTriggers.map(describeBackgroundTrigger).join("\n")}>
+              <span className="pill pill-BG">OFF-SITE</span>
+              <div style={{ color: "var(--muted)", fontSize: 11, marginTop: 2 }}>
+                {backgroundTriggers.slice(0, 2).join(", ")}
+                {backgroundTriggers.length > 2 ? ` +${backgroundTriggers.length - 2}` : ""}
+              </div>
+            </div>
+          );
+        }
       }),
       columnHelper.accessor((row) => row.scan.score, {
         id: "score",
@@ -204,7 +281,7 @@ export const App: React.FC = () => {
         cell: (info) => (info.getValue() ? "BLOCKED" : "—")
       })
     ],
-    [selectedIds]
+    [selectedIds, allFilteredSelected, filteredWorkers]
   );
 
   const table = useReactTable({
@@ -466,6 +543,22 @@ export const App: React.FC = () => {
                 <option value="CLEAN">CLEAN</option>
               </select>
             </label>
+            <label>
+              Execution:{" "}
+              <select
+                value={backgroundFilter}
+                onChange={(e) => {
+                  setBackgroundFilter(e.target.value as "ALL" | "BACKGROUND" | "ONSITE");
+                  setSelectedIds(new Set());
+                }}
+              >
+                <option value="ALL">All Modes</option>
+                <option value="BACKGROUND">
+                  Runs Off-Site ({report?.summary.backgroundWorkersCount ?? 0})
+                </option>
+                <option value="ONSITE">On-Site Only</option>
+              </select>
+            </label>
             <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
               <input
                 type="checkbox"
@@ -626,7 +719,28 @@ export const App: React.FC = () => {
                     <br />
                     <strong>Extraction:</strong> {inspectedWorker.registration.extractionStatus} (
                     {inspectedWorker.registration.scripts.length} script(s))
+                    <br />
+                    <strong>Runs Off-Site:</strong>{" "}
+                    {inspectedWorker.scan.runsInBackground ? (
+                      <span className="pill pill-BG">
+                        YES ({inspectedWorker.scan.backgroundTriggers.join(", ")})
+                      </span>
+                    ) : (
+                      <span style={{ color: "var(--muted)" }}>No off-site wake handlers found</span>
+                    )}
                   </p>
+                  {inspectedWorker.scan.runsInBackground && (
+                    <div className="bg-callout">
+                      <strong>Runs When You Aren&apos;t On This Website:</strong>
+                      <ul style={{ margin: "6px 0 0 18px", padding: 0 }}>
+                        {inspectedWorker.scan.backgroundTriggers.map((trigger) => (
+                          <li key={trigger} style={{ marginBottom: 4 }}>
+                            <code>{trigger}</code> — {describeBackgroundTrigger(trigger)}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   {inspectedWorker.registration.extractionNotes &&
                     inspectedWorker.registration.extractionNotes.length > 0 && (
                       <div className="notice">

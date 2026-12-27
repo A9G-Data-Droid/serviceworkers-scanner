@@ -11,6 +11,7 @@ interface ParsedCliArgs {
   clearCache: boolean;
   noDeobfuscate: boolean;
   noCache: boolean;
+  backgroundOnly: boolean;
   browsers: string[];
   profileDirs: Array<{ path: string; engine?: BrowserEngine }>;
 }
@@ -24,6 +25,7 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
     clearCache: false,
     noDeobfuscate: false,
     noCache: false,
+    backgroundOnly: false,
     browsers: [],
     profileDirs: []
   };
@@ -53,6 +55,8 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
       result.noDeobfuscate = true;
     } else if (arg === "--no-cache") {
       result.noCache = true;
+    } else if (arg === "--background-only") {
+      result.backgroundOnly = true;
     } else if (arg === "--browser" && argv[i + 1]) {
       result.browsers.push(argv[++i]);
     } else if (arg === "--profile-dir" && argv[i + 1]) {
@@ -85,6 +89,7 @@ Options:
   --clear-cache         Also clear origin CacheStorage on Chromium removal
   --no-deobfuscate      Skip Stage 2 Rust OXC WASM AST deobfuscation
   --no-cache            Skip SHA-256 scan cache and force fresh analysis
+  --background-only     Show/target only Service Workers that run off-site (push/sync/alarms/etc.)
   --force               Bypass running-browser lock check (use with caution)
   -h, --help            Show this help message
 `);
@@ -137,18 +142,24 @@ async function main(): Promise<void> {
 
   if (args.mode === "scan") {
     const report = await auditor.runAudit(scanOptions);
+    const workers = args.backgroundOnly
+      ? report.workers.filter((w) => w.scan.runsInBackground)
+      : report.workers;
     if (args.json) {
-      console.log(JSON.stringify(report, null, 2));
+      console.log(JSON.stringify(args.backgroundOnly ? { ...report, workers } : report, null, 2));
     } else {
       console.log(
-        `Discovered ${report.profilesDiscovered.length} profile(s), ${report.workers.length} Service Worker(s).`
+        `Discovered ${report.profilesDiscovered.length} profile(s), ${workers.length} Service Worker(s) (${report.summary.backgroundWorkersCount} run off-site).`
       );
-      for (const w of report.workers) {
+      for (const w of workers) {
         const label = w.registration.extensionInfo
           ? `[EXT: ${w.registration.extensionInfo.name}] ${w.registration.scopeUrl}`
           : w.registration.scopeUrl;
+        const bgTag = w.scan.runsInBackground
+          ? ` [OFF-SITE: ${w.scan.backgroundTriggers.join(", ")}]`
+          : "";
         console.log(
-          `[${w.scan.threatLevel.padEnd(11)}] score=${String(w.scan.score).padStart(3)} | ${w.registration.browserName.padEnd(16)} | ${label} (${w.scan.findings.length} findings)`
+          `[${w.scan.threatLevel.padEnd(11)}] score=${String(w.scan.score).padStart(3)} | ${w.registration.browserName.padEnd(16)} | ${label}${bgTag} (${w.scan.findings.length} findings)`
         );
       }
     }
@@ -157,8 +168,11 @@ async function main(): Promise<void> {
 
   if (args.mode === "remove-all") {
     const report = await auditor.runAudit(scanOptions);
+    const targets = args.backgroundOnly
+      ? report.workers.filter((w) => w.scan.runsInBackground)
+      : report.workers;
     const results = await auditor.removeWorkers(
-      report.workers,
+      targets,
       {
         blockAfterRemoval: args.block,
         clearCacheStorage: args.clearCache,
@@ -180,7 +194,9 @@ async function main(): Promise<void> {
   }
 
   // Interactive TUI mode
-  render(<App scanOptions={scanOptions} auditor={auditor} />);
+  render(
+    <App scanOptions={scanOptions} auditor={auditor} initialBackgroundOnly={args.backgroundOnly} />
+  );
 }
 
 const isDirectRun =
