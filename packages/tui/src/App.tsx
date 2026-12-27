@@ -164,7 +164,14 @@ export const App: React.FC<AppProps> = ({
         setModal(null);
         setModalBusy(false);
         await refreshQuarantineAndBlocklist();
-        await refreshScan();
+        const affectedProfiles = Array.from(new Set(succeeded.map((r) => r.profileDir)));
+        if (report) {
+          const next = await auditor.refreshProfiles(report, affectedProfiles, scanOptions);
+          setReport(next);
+          setSelectedIds(new Set());
+        } else {
+          await refreshScan();
+        }
         setStatusMessage(
           `Removed ${succeeded.length} Service Worker(s) safely (backed up to Quarantine${
             blockAfterDelete ? " + Tier-1 blocked" : ""
@@ -185,7 +192,12 @@ export const App: React.FC<AppProps> = ({
         setModal(null);
         setModalBusy(false);
         await refreshQuarantineAndBlocklist();
-        await refreshScan();
+        if (report) {
+          const next = await auditor.refreshProfiles(report, [], scanOptions);
+          setReport(next);
+        } else {
+          await refreshScan();
+        }
         setStatusMessage(`Tier-1 blocked ${modal.origin} across ${results.length} profile(s).`);
       }
     } catch (err) {

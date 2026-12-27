@@ -59,6 +59,58 @@ fn is_ipv4_host(host: &str) -> bool {
     parts.len() == 4 && parts.iter().all(|p| p.parse::<u8>().is_ok())
 }
 
+fn registrable_site(host: &str) -> String {
+    let lower = host.to_ascii_lowercase();
+    let parts: Vec<&str> = lower.split('.').collect();
+    if parts.len() <= 2 {
+        return lower;
+    }
+    // Handle common two-part public suffixes like .co.uk, .com.au
+    let last2 = format!("{}.{}", parts[parts.len() - 2], parts[parts.len() - 1]);
+    if matches!(
+        last2.as_str(),
+        "co.uk" | "org.uk" | "com.au" | "co.jp" | "com.br"
+    ) && parts.len() >= 3
+    {
+        return format!("{}.{last2}", parts[parts.len() - 3]);
+    }
+    last2
+}
+
+fn is_same_vendor_family(host_a: &str, host_b: &str) -> bool {
+    let site_a = registrable_site(host_a);
+    let site_b = registrable_site(host_b);
+    if site_a == site_b {
+        return true;
+    }
+    const VENDOR_FAMILIES: &[&[&str]] = &[
+        &[
+            "google.com",
+            "gstatic.com",
+            "googleapis.com",
+            "googleusercontent.com",
+            "youtube.com",
+            "ytimg.com",
+            "googlevideo.com",
+        ],
+        &[
+            "microsoft.com",
+            "office.com",
+            "office.net",
+            "live.com",
+            "microsoftonline.com",
+            "msftauth.net",
+            "static.microsoft",
+            "sharepoint.com",
+            "skype.com",
+            "bing.com",
+        ],
+    ];
+    VENDOR_FAMILIES
+        .iter()
+        .any(|fam| fam.contains(&site_a.as_str()) && fam.contains(&site_b.as_str()))
+}
+
 fn is_third_party_url(url: &str, registration_origin: &str) -> bool {
     let Some(u_origin) = extract_origin(url) else {
         return false;
@@ -66,7 +118,25 @@ fn is_third_party_url(url: &str, registration_origin: &str) -> bool {
     let Some(reg_origin) = extract_origin(registration_origin) else {
         return false;
     };
-    u_origin != reg_origin
+    if u_origin == reg_origin {
+        return false;
+    }
+    // Treat sibling subdomains and first-party vendor CDNs (e.g. drive.google.com <-> clients6.google.com)
+    // as same-party rather than external attacker origins.
+    if let (Some(u_host), Some(reg_host)) = (extract_host(url), extract_host(registration_origin)) {
+        if !is_ipv4_host(&u_host) && is_same_vendor_family(&u_host, &reg_host) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_benign_global_polyfill(arg: &str) -> bool {
+    let norm: String = arg.split_whitespace().collect::<Vec<_>>().join(" ");
+    matches!(
+        norm.as_str(),
+        "return this" | "return this;" | "return globalThis" | "return globalThis;" | "return self" | "return self;"
+    )
 }
 
 fn is_well_known_cdn(host: &str) -> bool {
@@ -556,6 +626,17 @@ impl<'a> Visit<'a> for SwProbeVisitor<'a> {
     fn visit_new_expression(&mut self, expr: &NewExpression<'a>) {
         let callee = resolve_callee_expr(&expr.callee, &self.strings, &self.aliases);
         if callee == "Function" {
+            // Skip harmless constant global-object polyfills like `new Function("return this")`
+            let benign_polyfill = expr.arguments.len() == 1
+                && expr.arguments[0]
+                    .as_expression()
+                    .and_then(|e| eval_static_string(e, &self.strings))
+                    .map(|s| is_benign_global_polyfill(&s))
+                    .unwrap_or(false);
+            if benign_polyfill {
+                walk::walk_new_expression(self, expr);
+                return;
+            }
             let ev = self.current_event().map(|s| s.to_string());
             let in_crit = matches!(ev.as_deref(), Some("push" | "fetch" | "message" | "sync"));
             let mut inds = vec!["new Function".to_string()];
@@ -622,6 +703,14 @@ impl<'a> Visit<'a> for SwProbeVisitor<'a> {
 
         // 1. sw-dynamic-eval
         if callee == "eval" || callee == "Function" {
+            let benign_polyfill = callee == "Function"
+                && call.arguments.len() == 1
+                && call.arguments[0]
+                    .as_expression()
+                    .and_then(|e| eval_static_string(e, &self.strings))
+                    .map(|s| is_benign_global_polyfill(&s))
+                    .unwrap_or(false);
+            if !benign_polyfill {
             let in_crit = matches!(ev.as_deref(), Some("push" | "fetch" | "message" | "sync"));
             let mut inds = vec![callee.clone()];
             if let Some(e) = &ev {
@@ -652,14 +741,43 @@ impl<'a> Visit<'a> for SwProbeVisitor<'a> {
                 call.span,
                 inds,
             );
+            }
         }
 
         // 2. sw-remote-import-scripts
         if callee == "importScripts" {
             for arg in &call.arguments {
-                let resolved = arg
-                    .as_expression()
-                    .and_then(|e| eval_static_string(e, &self.strings));
+                // Recognize Web Platform Trusted Types hardening:
+                //   `importScripts(policy.createScriptURL(""))` or `policy.createScriptURL("/static.js")`
+                let mut trusted_types_safe = false;
+                let mut unwrapped_expr = arg.as_expression();
+                if let Some(Expression::CallExpression(inner_call)) = unwrapped_expr {
+                    let inner_callee =
+                        resolve_callee_expr(&inner_call.callee, &self.strings, &self.aliases);
+                    if inner_callee.ends_with(".createScriptURL")
+                        && self.code.contains("trustedTypes")
+                    {
+                        if let Some(first_inner) =
+                            inner_call.arguments.first().and_then(|a| a.as_expression())
+                        {
+                            unwrapped_expr = Some(first_inner);
+                            if let Some(inner_str) = eval_static_string(first_inner, &self.strings)
+                            {
+                                if inner_str.is_empty()
+                                    || inner_str.starts_with('/')
+                                    || !is_third_party_url(&inner_str, self.registration_origin)
+                                {
+                                    trusted_types_safe = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if trusted_types_safe {
+                    continue;
+                }
+
+                let resolved = unwrapped_expr.and_then(|e| eval_static_string(e, &self.strings));
                 match resolved {
                     None => {
                         self.emit(

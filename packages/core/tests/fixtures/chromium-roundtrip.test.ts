@@ -431,4 +431,49 @@ describe("Chromium Binary Fixture Round-Trip", () => {
     expect(trulyEmpty.scan.threatLevel).toBe("CLEAN");
     expect(trulyEmpty.registration.extractionNotes.join(" ")).toContain("Verified empty script");
   });
+
+  it("caches scan results by SHA-256 across rescans, restarts, and scoped refreshProfiles after delete", async () => {
+    const fixture = await createChromiumFixtureProfile();
+    const scanCachePath = path.join(path.dirname(fixture.blocklistPath), "scan-cache.json");
+
+    // 1. Cold scan -> 2 misses, 0 hits
+    const auditor1 = new ServiceWorkerAuditor();
+    const cold = await auditor1.runAudit({
+      customProfileDirs: [{ path: fixture.userDataDir, engine: "chromium", browserName: "Chrome Test" }],
+      blocklistPath: fixture.blocklistPath,
+      scanCachePath
+    });
+    expect(cold.workers).toHaveLength(2);
+    expect(cold.summary.scanCacheMisses).toBe(2);
+    expect(cold.summary.scanCacheHits).toBe(0);
+
+    // 2. Fresh auditor instance (simulating app restart) -> 100% SHA-256 cache hits
+    const auditor2 = new ServiceWorkerAuditor();
+    const warm = await auditor2.runAudit({
+      customProfileDirs: [{ path: fixture.userDataDir, engine: "chromium", browserName: "Chrome Test" }],
+      blocklistPath: fixture.blocklistPath,
+      scanCachePath
+    });
+    expect(warm.workers).toHaveLength(2);
+    expect(warm.summary.scanCacheHits).toBe(2);
+    expect(warm.summary.scanCacheMisses).toBe(0);
+
+    // 3. Delete 1 worker -> scoped refreshProfiles re-verifies only affected profile with 0 re-scans
+    const evil = warm.workers.find((w) => w.registration.origin === "https://evil.example")!;
+    const rem = await auditor2.removeWorker(
+      evil,
+      { force: true, quarantineBaseDir: fixture.quarantineDir, blocklistPath: fixture.blocklistPath },
+      warm.profilesDiscovered
+    );
+    expect(rem.success).toBe(true);
+
+    const refreshed = await auditor2.refreshProfiles(warm, [rem.profileDir], {
+      blocklistPath: fixture.blocklistPath,
+      scanCachePath
+    });
+    expect(refreshed.workers).toHaveLength(1);
+    expect(refreshed.workers[0].registration.origin).toBe("https://good.example");
+    expect(refreshed.summary.scanCacheHits).toBe(1);
+    expect(refreshed.summary.scanCacheMisses).toBe(0);
+  });
 });

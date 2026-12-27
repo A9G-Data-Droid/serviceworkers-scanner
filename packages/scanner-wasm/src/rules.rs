@@ -30,15 +30,19 @@ fn compiled_rules() -> &'static [RuleDef] {
             RuleDef {
                 id: "rule-shadow-worker-fetch-eval-loop",
                 title: "Remote C2 fetch-and-eval polling loop",
-                description: "Periodically fetches remote text payloads and executes them dynamically via eval/Function.",
+                description: "Periodically fetches remote text payloads and executes them dynamically via global eval/Function.",
                 severity: "CRITICAL",
                 weight: 55,
                 all_of: vec![
                     Regex::new(r#"\b(?:setInterval|addEventListener\s*\(\s*['"](?:push|fetch|message)['"])\b"#).unwrap(),
-                    Regex::new(r"\bfetch\s*\(").unwrap(),
-                    Regex::new(r"\b(?:eval|new\s+Function)\s*\(").unwrap(),
                 ],
-                any_of: vec![],
+                // Require fetch() and a non-member global eval() / new Function(dynamicIdent) within 350 chars
+                // (never match method calls like `obj.eval(x)` or unrelated `new Function("return this")` polyfills;
+                // true standalone/aliased global eval/Function is already caught by OXC AST probe `sw-dynamic-eval`).
+                any_of: vec![
+                    Regex::new(r"(?s)\bfetch\s*\(.{0,350}[^.\w$]eval\s*\(").unwrap(),
+                    Regex::new(r"(?s)\bfetch\s*\(.{0,350}\bnew\s+Function\s*\(\s*[A-Za-z_$]").unwrap(),
+                ],
             },
             RuleDef {
                 id: "rule-magecart-skimmer-pattern",
@@ -74,8 +78,8 @@ fn compiled_rules() -> &'static [RuleDef] {
                 weight: 50,
                 all_of: vec![],
                 any_of: vec![
-                    Regex::new(r"\b(?:eval|Function)\s*\(\s*atob\s*\(").unwrap(),
-                    Regex::new(r"(?s)\batob\s*\([^)]{16,}\)\s*.{0,80}\b(?:eval|new\s+Function)\s*\(").unwrap(),
+                    Regex::new(r"(?:^|[^.\w$])(?:eval|Function)\s*\(\s*atob\s*\(").unwrap(),
+                    Regex::new(r"(?s)\batob\s*\([^)]{16,}\)\s*.{0,80}(?:^|[^.\w$])(?:eval|new\s+Function)\s*\(").unwrap(),
                 ],
             },
             RuleDef {
@@ -104,14 +108,16 @@ fn compiled_rules() -> &'static [RuleDef] {
             RuleDef {
                 id: "rule-sw-cookie-theft-injection",
                 title: "Injected script reading document.cookie or localStorage",
-                description: "Service Worker contains embedded client-side payload strings referencing `document.cookie` or `localStorage` for injection into intercepted pages.",
+                description: "Service Worker constructs an injected <script> or synthetic Response reading `document.cookie` or `localStorage`.",
                 severity: "HIGH",
                 weight: 34,
                 all_of: vec![
                     Regex::new(r"\brespondWith\b").unwrap(),
-                    Regex::new(r"document\.cookie|localStorage\.getItem").unwrap(),
                 ],
-                any_of: vec![],
+                any_of: vec![
+                    Regex::new(r"(?is)<script[^>]*>[^<]{0,400}(?:document\.cookie|localStorage\.getItem)").unwrap(),
+                    Regex::new(r"(?is)new\s+Response\s*\([^)]{0,400}(?:document\.cookie|localStorage\.getItem)").unwrap(),
+                ],
             },
         ]
     })

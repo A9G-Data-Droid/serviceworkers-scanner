@@ -89,13 +89,64 @@ describe("6-Stage Local Scanner — Precision, Recall & Zero-Network Corpus", ()
       });
     `;
 
-    for (const [label, code] of [
-      ["clean", benignClean],
-      ["workbox", benignWorkbox],
-      ["firebase", benignFirebase]
+    const benignGoogleDriveTrustedTypes = `
+      self.WIZ_global_data = {
+        "url": "https://excel.officeapps.live.com/x?ui\\u003den\\u0026rs\\u003den\\u0026a\\u003d1\\u0026b\\u003d2\\u0026c\\u003d3\\u0026d\\u003d4\\u0026e\\u003d5\\u0026f\\u003d6\\u0026g\\u003d7\\u0026h\\u003d8",
+        "api": "https://clients6.google.com"
+      };
+      const g = Function("return this")();
+      function makeScheme(d, b) { return (d ? "data_b:" : "data:") + b; }
+      const numRe = /^\\s*(?:-?[1-9]\\d*|0)?\\s*$/;
+      self.addEventListener('fetch', (ev) => {
+        const auth = ev.request.headers.get('Authorization');
+        if (auth) fetch('https://clients6.google.com/drive/v2', { headers: { Authorization: auth } });
+      });
+      if (self.trustedTypes && self.trustedTypes.createPolicy) {
+        var policy = self.trustedTypes.createPolicy("boqServiceWorkerPolicy", {
+          createScriptURL: function() { return "/_/scs/drive-static/_/js/m=base"; }
+        });
+        importScripts(policy.createScriptURL(""));
+      }
+    `;
+
+    const benignMicrosoftOneDrive = `
+      var _cdnBaseUrl = 'https://res-1.cdn.office.net/files/odsp-web-prod/odcserviceworker.js';
+      importScripts('https://res-1.cdn.office.net/files/odsp-web-prod/odcserviceworker.js');
+      var t = {};
+      function n(a) { var r = t[a] = { id: a, loaded: !1, exports: {} }; return e[a](r, r.exports, n), r.loaded = !0, r.exports; }
+      function isDev(req) { return req.url.indexOf("https://localhost:") === 0; }
+      function guardKey(e) { return "__proto__" !== e; }
+      function legacyFallback() { if (typeof localStorage !== "undefined") return localStorage.getItem("theme"); }
+      self.addEventListener('fetch', (ev) => { ev.respondWith(fetch(ev.request)); });
+    `;
+
+    const benignGoogleMessages = `
+      self.MW_CONFIG = JSON.stringify([["bBA43d", 0], ["dd364d", 1]]);
+      const innocuous = "about:invalid#zClosurez";
+      const binaryTable = "${"\\x00\\x01\\x80\\xff".repeat(120)}";
+      const globalObj = new Function("return this")();
+      const customObj = { eval(v) { return v; } };
+      customObj.eval(globalObj);
+      setInterval(() => { console.log("heartbeat"); }, 30000);
+      self.addEventListener('fetch', (ev) => { ev.respondWith(fetch(ev.request)); });
+      if (self.trustedTypes && self.trustedTypes.createPolicy) {
+        var policy = self.trustedTypes.createPolicy("messagesweb#sw", {
+          createScriptURL: function() { return "https://www.gstatic.com/_/messagesweb/mw_sw"; }
+        });
+        importScripts(policy.createScriptURL(""));
+      }
+    `;
+
+    for (const [label, code, origin] of [
+      ["clean", benignClean, "https://app.example"],
+      ["workbox", benignWorkbox, "https://app.example"],
+      ["firebase", benignFirebase, "https://app.example"],
+      ["google-drive-trusted-types", benignGoogleDriveTrustedTypes, "https://drive.google.com"],
+      ["microsoft-onedrive", benignMicrosoftOneDrive, "https://onedrive.live.com"],
+      ["google-messages", benignGoogleMessages, "https://messages.google.com"]
     ] as const) {
-      const { scan } = await scanSourceCode(code, { origin: "https://app.example" });
-      expect(["CLEAN", "LOW"], `Expected ${label} SW to be CLEAN/LOW, got ${scan.threatLevel} (${scan.score})`).toContain(
+      const { scan } = await scanSourceCode(code, { origin });
+      expect(["CLEAN", "LOW"], `Expected ${label} SW to be CLEAN/LOW, got ${scan.threatLevel} (${scan.score}): ${JSON.stringify(scan.findings.map(f => [f.ruleId, f.weight]))}`).toContain(
         scan.threatLevel
       );
     }

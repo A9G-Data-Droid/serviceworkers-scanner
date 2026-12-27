@@ -195,6 +195,9 @@ export interface AuditReport {
     byThreatLevel: Record<ThreatLevel, number>;
     byBrowser: Record<string, number>;
     blockedOriginsCount: number;
+    scanCacheHits?: number;
+    scanCacheMisses?: number;
+    durationMs?: number;
   };
   errors: Array<{
     browserId?: string;
@@ -306,6 +309,10 @@ export interface ScanOptions {
   enableDeobfuscation?: boolean;
   deobfuscationTimeoutMs?: number;
   blocklistPath?: string;
+  /** Skip content-hash scan cache and force re-analysis of every script */
+  noCache?: boolean;
+  /** Optional custom path for persistent SHA-256 scan cache file */
+  scanCachePath?: string;
 }
 
 export const THREAT_LEVEL_ORDER: Record<ThreatLevel, number> = {

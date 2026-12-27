@@ -32,6 +32,7 @@ export const App: React.FC = () => {
   const [threatFilter, setThreatFilter] = useState<string>("ALL");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [inspectedId, setInspectedId] = useState<string | null>(null);
+  const [inspectedScriptIdx, setInspectedScriptIdx] = useState<number>(0);
   const [codeTab, setCodeTab] = useState<"findings" | "raw" | "deobfuscated">("findings");
   const [blockOnDelete, setBlockOnDelete] = useState(true);
   const [sorting, setSorting] = useState<SortingState>([]);
@@ -54,14 +55,27 @@ export const App: React.FC = () => {
     }
   };
 
-  const runScan = async () => {
+  const formatScanStatus = (prefix: string, rep: AuditReportView) => {
+    const ms = rep.summary.durationMs !== undefined ? ` in ${rep.summary.durationMs}ms` : "";
+    const cacheNote =
+      rep.summary.scanCacheHits !== undefined
+        ? ` (${rep.summary.scanCacheHits} cached by SHA-256, ${rep.summary.scanCacheMisses ?? 0} scanned)`
+        : "";
+    return `${prefix}${ms}: ${rep.workers.length} Service Worker(s) across ${rep.profilesDiscovered.length} profile(s)${cacheNote}.`;
+  };
+
+  const runScan = async (noCache = false) => {
     setBusy(true);
     setSidecarError(null);
-    setStatus("Connecting to Node.js stdio sidecar and scanning local browser profiles...");
+    setStatus(
+      noCache
+        ? "Running full uncached scan across all browser profiles..."
+        : "Connecting to Node.js stdio sidecar and scanning local browser profiles..."
+    );
     try {
       await sidecarApi.ping();
       const [rep, q, b] = await Promise.all([
-        sidecarApi.scan(),
+        sidecarApi.scan({ noCache }),
         sidecarApi.listQuarantine(),
         sidecarApi.listBlocked()
       ]);
@@ -70,9 +84,7 @@ export const App: React.FC = () => {
       setBlocked(b);
       setSelectedIds(new Set());
       if (rep.workers.length > 0) setInspectedId(rep.workers[0].registration.id);
-      setStatus(
-        `Scan complete (${new Date(rep.generatedAt).toLocaleTimeString()}): discovered ${rep.profilesDiscovered.length} browser profile(s) and ${rep.workers.length} Service Worker(s).`
-      );
+      setStatus(formatScanStatus("Scan complete", rep));
       void loadDiagnostics();
     } catch (err) {
       const msg = formatIpcError(err);
@@ -83,6 +95,28 @@ export const App: React.FC = () => {
     } finally {
       setBusy(false);
     }
+  };
+
+  const refreshAfterMutation = async (
+    affectedProfileDirs: string[],
+    prefix: string
+  ) => {
+    const [rep, q, b] = await Promise.all([
+      sidecarApi.refreshProfiles(affectedProfileDirs),
+      sidecarApi.listQuarantine(),
+      sidecarApi.listBlocked()
+    ]);
+    setReport(rep);
+    setQuarantine(q);
+    setBlocked(b);
+    setSelectedIds(new Set());
+    if (
+      inspectedId &&
+      !rep.workers.some((w) => w.registration.id === inspectedId)
+    ) {
+      setInspectedId(rep.workers[0]?.registration.id ?? null);
+    }
+    setStatus(formatScanStatus(prefix, rep));
   };
 
   useEffect(() => {
@@ -214,8 +248,17 @@ export const App: React.FC = () => {
       if (failed.length > 0) {
         setStatus(`Removal blocked: ${failed[0].error}`);
       } else {
-        setStatus(`Removed ${results.length} Service Worker(s) with Quarantine backup.`);
-        await runScan();
+        const affectedProfiles = Array.from(
+          new Set(
+            results
+              .map((r) => r.profileDir)
+              .filter((p): p is string => Boolean(p))
+          )
+        );
+        await refreshAfterMutation(
+          affectedProfiles,
+          `Removed ${results.length} Service Worker(s)`
+        );
       }
     } catch (err) {
       const msg = formatIpcError(err);
@@ -237,8 +280,17 @@ export const App: React.FC = () => {
       if (failed.length > 0) {
         setStatus(`Delete All halted: ${failed[0].error}`);
       } else {
-        setStatus(`Deleted all ${results.length} Service Worker(s) (Quarantine backups saved).`);
-        await runScan();
+        const affectedProfiles = Array.from(
+          new Set(
+            results
+              .map((r) => r.profileDir)
+              .filter((p): p is string => Boolean(p))
+          )
+        );
+        await refreshAfterMutation(
+          affectedProfiles,
+          `Deleted all ${results.length} Service Worker(s)`
+        );
       }
     } catch (err) {
       const msg = formatIpcError(err);
@@ -534,7 +586,10 @@ export const App: React.FC = () => {
                             ? "selected-row"
                             : ""
                         }
-                        onClick={() => setInspectedId(row.original.registration.id)}
+                        onClick={() => {
+                          setInspectedId(row.original.registration.id);
+                          setInspectedScriptIdx(0);
+                        }}
                       >
                         {row.getVisibleCells().map((cell) => (
                           <td key={cell.id}>
@@ -622,7 +677,12 @@ export const App: React.FC = () => {
                       onClick={() =>
                         void sidecarApi
                           .blockOrigin(inspectedWorker.registration.origin, "Blocked via GUI")
-                          .then(() => runScan())
+                          .then(() =>
+                            refreshAfterMutation(
+                              [],
+                              `Tier-1 blocked ${inspectedWorker.registration.origin}`
+                            )
+                          )
                           .catch((err) => setStatus(`Block failed: ${formatIpcError(err)}`))
                       }
                     >
@@ -650,14 +710,44 @@ export const App: React.FC = () => {
                       ))
                     )
                   ) : (
-                    <pre className="code-block">
-                      {codeTab === "deobfuscated"
-                        ? inspectedWorker.registration.scripts[0]?.deobfuscatedCode ??
-                          inspectedWorker.registration.scripts[0]?.rawCode ??
-                          "// Script unavailable"
-                        : inspectedWorker.registration.scripts[0]?.rawCode ??
-                          "// Script unavailable"}
-                    </pre>
+                    <>
+                      {inspectedWorker.registration.scripts.length > 1 && (
+                        <div style={{ marginBottom: 8 }}>
+                          <label>
+                            Script ({inspectedWorker.registration.scripts.length}):{" "}
+                            <select
+                              value={Math.min(
+                                inspectedScriptIdx,
+                                inspectedWorker.registration.scripts.length - 1
+                              )}
+                              onChange={(e) => setInspectedScriptIdx(Number(e.target.value))}
+                            >
+                              {inspectedWorker.registration.scripts.map((s, idx) => (
+                                <option key={s.url + idx} value={idx}>
+                                  {idx + 1}. {s.url} ({Math.round(s.sizeBytes / 1024)} KB)
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+                      )}
+                      <pre className="code-block">
+                        {(() => {
+                          const activeScript =
+                            inspectedWorker.registration.scripts[
+                              Math.min(
+                                inspectedScriptIdx,
+                                Math.max(0, inspectedWorker.registration.scripts.length - 1)
+                              )
+                            ];
+                          return codeTab === "deobfuscated"
+                            ? activeScript?.deobfuscatedCode ??
+                                activeScript?.rawCode ??
+                                "// Script unavailable"
+                            : activeScript?.rawCode ?? "// Script unavailable";
+                        })()}
+                      </pre>
+                    </>
                   )}
                 </>
               ) : (
@@ -757,7 +847,9 @@ export const App: React.FC = () => {
                         onClick={() =>
                           void sidecarApi
                             .unblockOrigin(b.origin)
-                            .then(() => runScan())
+                            .then(() =>
+                              refreshAfterMutation([], `Unblocked ${b.origin}`)
+                            )
                             .catch((err) => setStatus(`Unblock error: ${formatIpcError(err)}`))
                         }
                       >

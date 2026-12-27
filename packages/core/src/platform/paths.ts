@@ -30,3 +30,14 @@ export function getDefaultQuarantineDir(overrideDir?: string): string {
 export function getDefaultBlocklistPath(overridePath?: string): string {
   return overridePath ?? path.join(getAuditorConfigDir(), "blocklist.json");
 }
+
+export function getDefaultScanCachePath(overridePath?: string): string {
+  if (overridePath) return overridePath;
+  if (process.env.SW_AUDITOR_CACHE_PATH) return process.env.SW_AUDITOR_CACHE_PATH;
+  if (process.platform === "win32") {
+    const base = process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local");
+    return path.join(base, "sw-auditor", "scan-cache.json");
+  }
+  const xdgCache = process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), ".cache");
+  return path.join(xdgCache, "sw-auditor", "scan-cache.json");
+}

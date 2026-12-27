@@ -104,8 +104,35 @@ pub fn analyze_triage(script_url: &str, code: &str) -> (ScriptMetrics, Vec<ScanF
     };
 
     let shannon_entropy = compute_shannon_entropy(code);
-    let hex_escape_count = hex_re.find_iter(code).count();
-    let unicode_escape_count = uni_re.find_iter(code).count();
+    // Count ONLY printable-ASCII hex escapes (\x20..\x7e) — obfuscators hide identifiers/URLs
+    // with printable ASCII escapes like "\x65\x76\x61\x6c", whereas binary protobuf/WASM/regex
+    // tables legitimately require non-printable control/high bytes (\x00..\x1f, \x7f..\xff).
+    let hex_escape_count = hex_re
+        .find_iter(code)
+        .filter(|m| {
+            u8::from_str_radix(&m.as_str()[2..], 16)
+                .map(|b| (0x20..=0x7e).contains(&b))
+                .unwrap_or(false)
+        })
+        .count();
+    // Count ONLY printable-ASCII unicode escapes (\u0020..\u007e) excluding standard JSON/HTML
+    // XSS-safe escapes (\u003c '<', \u003e '>', \u0026 '&', \u003d '=', \u0027 '\'', \u0022 '"').
+    // Non-ASCII \uXXXX escapes are typically legitimate i18n/emoji strings (e.g. \u201c, \u00ab).
+    let unicode_escape_count = uni_re
+        .find_iter(code)
+        .filter(|m| {
+            let s = m.as_str();
+            let hex_part = s
+                .trim_start_matches("\\u")
+                .trim_start_matches('{')
+                .trim_end_matches('}');
+            let Ok(cp) = u32::from_str_radix(hex_part, 16) else {
+                return false;
+            };
+            (0x20..=0x7e).contains(&cp)
+                && !matches!(cp, 0x3c | 0x3e | 0x26 | 0x3d | 0x27 | 0x22)
+        })
+        .count();
 
     let total_str_chars: usize = str_re.find_iter(code).map(|m| m.as_str().len()).sum();
     let string_density = if !code.is_empty() {
@@ -138,17 +165,36 @@ pub fn analyze_triage(script_url: &str, code: &str) -> (ScriptMetrics, Vec<ScanF
 
     let mut findings = Vec::new();
     let total_escapes = hex_escape_count + unicode_escape_count;
-    if hex_escape_count >= 12 || unicode_escape_count >= 12 {
+    // Scale by script size so a handful of escapes inside a 200 KB bundle doesn't false-positive,
+    // while dense hex/unicode obfuscation in small or large payloads still triggers.
+    let escape_density = if !code.is_empty() {
+        (total_escapes as f64 * 4.0) / (code.len() as f64)
+    } else {
+        0.0
+    };
+    if (hex_escape_count >= 12 || unicode_escape_count >= 12)
+        && (escape_density >= 0.015 || hex_escape_count >= 40)
+    {
         findings.push(ScanFinding {
             id: format!("triage-escapes-{script_url}"),
             rule_id: "triage-heavy-string-escapes".to_string(),
             title: "Heavy hex/unicode string escaping".to_string(),
             description: format!(
-                "Script contains {hex_escape_count} hex escapes and {unicode_escape_count} unicode escapes, commonly used to hide payloads or API names."
+                "Script contains {hex_escape_count} hex escapes and {unicode_escape_count} non-HTML unicode escapes (density {:.1}%), commonly used to hide payloads or API names.",
+                escape_density * 100.0
             ),
-            severity: if total_escapes >= 40 { "HIGH" } else { "MEDIUM" }.to_string(),
+            severity: if total_escapes >= 40 && escape_density >= 0.05 {
+                "HIGH"
+            } else {
+                "MEDIUM"
+            }
+            .to_string(),
             source: "triage".to_string(),
-            weight: if total_escapes >= 40 { 22 } else { 12 },
+            weight: if total_escapes >= 40 && escape_density >= 0.05 {
+                22
+            } else {
+                12
+            },
             script_url: script_url.to_string(),
             location: None,
             snippet: None,

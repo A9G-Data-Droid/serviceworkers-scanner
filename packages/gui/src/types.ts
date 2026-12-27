@@ -85,6 +85,9 @@ export interface AuditReportView {
     byThreatLevel: Record<ThreatLevel, number>;
     byBrowser: Record<string, number>;
     blockedOriginsCount: number;
+    scanCacheHits?: number;
+    scanCacheMisses?: number;
+    durationMs?: number;
   };
   errors: Array<{ browserId?: string; profileDir?: string; message: string }>;
 }

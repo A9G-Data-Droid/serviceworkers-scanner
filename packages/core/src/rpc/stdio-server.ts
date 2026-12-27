@@ -58,6 +58,21 @@ export class StdioRpcDispatcher {
           return { jsonrpc: "2.0", id, result: report };
         }
 
+        case "audit.refreshProfiles": {
+          const profileDirs = Array.isArray(params.profileDirs)
+            ? (params.profileDirs as string[])
+            : [];
+          const report = this.lastReport
+            ? await this.auditor.refreshProfiles(
+                this.lastReport,
+                profileDirs,
+                params as ScanOptions
+              )
+            : await this.auditor.runAudit(params as ScanOptions);
+          this.lastReport = report;
+          return { jsonrpc: "2.0", id, result: report };
+        }
+
         case "worker.remove": {
           const workerIds = Array.isArray(params.workerIds)
             ? (params.workerIds as string[])

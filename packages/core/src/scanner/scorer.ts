@@ -20,7 +20,16 @@ const SEVERITY_RANK: Record<ScanFinding["severity"], number> = {
 export function deduplicateFindings(findings: ScanFinding[]): ScanFinding[] {
   const byKey = new Map<string, ScanFinding>();
   for (const f of findings) {
-    const key = `${f.scriptUrl}::${f.ruleId}::${f.location?.line ?? "file"}`;
+    // Normalize key so the exact same finding on `raw` vs `deobfuscated` (whose line numbers shift
+    // after AST formatting) is deduplicated instead of double-counted!
+    const indicatorSig = (f.indicators ?? []).join(",").replace(/'/g, '"').slice(0, 80);
+    const snippetSig = (f.snippet ?? "")
+      .replace(/'/g, '"')
+      .replace(/\s+/g, "")
+      .slice(0, 64);
+    const identity = indicatorSig || snippetSig || String(f.location?.line ?? "file");
+    const key = `${f.scriptUrl}::${f.ruleId}::${identity}`;
+
     const existing = byKey.get(key);
     if (!existing) {
       byKey.set(key, f);
@@ -131,7 +140,11 @@ export function computeScanResult(params: {
   // Combination multipliers for high-confidence malicious attack chains
   const ruleIds = new Set(deduped.map((f) => f.ruleId));
   const hasObfuscation =
-    ruleIds.has("js-x-ray/obfuscated-code") ||
+    deduped.some(
+      (f) =>
+        f.ruleId === "js-x-ray/obfuscated-code" &&
+        !(f.indicators ?? []).includes("trojan-source")
+    ) ||
     ruleIds.has("triage-heavy-string-escapes") ||
     ruleIds.has("rule-obfuscator-self-defending") ||
     ruleIds.has("js-x-ray/encoded-literal");

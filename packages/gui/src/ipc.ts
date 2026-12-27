@@ -65,22 +65,32 @@ export const sidecarApi = {
     return invoke<SidecarDiagnosticsView>("get_sidecar_diagnostics");
   },
   ping: () => callSidecar<{ ok: boolean; version: string; nodeVersion: string }>("ping"),
-  scan: (options: { browserFilter?: string[]; enableDeobfuscation?: boolean } = {}) =>
+  scan: (options: { browserFilter?: string[]; enableDeobfuscation?: boolean; noCache?: boolean } = {}) =>
     callSidecar<AuditReportView>("audit.scan", options),
+  refreshProfiles: (profileDirs: string[]) =>
+    callSidecar<AuditReportView>("audit.refreshProfiles", { profileDirs }),
   removeWorkers: (params: {
     workerIds: string[];
     blockAfterRemoval?: boolean;
     clearCacheStorage?: boolean;
   }) =>
-    callSidecar<Array<{ workerId: string; success: boolean; error?: string }>>(
-      "worker.remove",
-      params
-    ),
+    callSidecar<
+      Array<{
+        workerId: string;
+        profileDir?: string;
+        success: boolean;
+        error?: string;
+      }>
+    >("worker.remove", params),
   removeAll: (params: { blockAfterRemoval?: boolean; clearCacheStorage?: boolean }) =>
-    callSidecar<Array<{ workerId: string; success: boolean; error?: string }>>(
-      "worker.removeAll",
-      params
-    ),
+    callSidecar<
+      Array<{
+        workerId: string;
+        profileDir?: string;
+        success: boolean;
+        error?: string;
+      }>
+    >("worker.removeAll", params),
   blockOrigin: (origin: string, reason?: string) =>
     callSidecar<Array<{ origin: string; success: boolean; error?: string }>>(
       "blocker.block",

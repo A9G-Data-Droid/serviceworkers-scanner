@@ -28,6 +28,7 @@ export * from "./scanner/rules/index.js";
 export * from "./scanner/scorer.js";
 export * from "./scanner/pipeline.js";
 export * from "./scanner/worker-pool.js";
+export * from "./scanner/scan-cache.js";
 
 export * from "./remediation/quarantine.js";
 export * from "./remediation/remover.js";

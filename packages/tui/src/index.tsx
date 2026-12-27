@@ -15,6 +15,7 @@ interface ParsedCliArgs {
   force: boolean;
   clearCache: boolean;
   noDeobfuscate: boolean;
+  noCache: boolean;
   browsers: string[];
   profileDirs: Array<{ path: string; engine?: BrowserEngine }>;
 }
@@ -27,6 +28,7 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
     force: false,
     clearCache: false,
     noDeobfuscate: false,
+    noCache: false,
     browsers: [],
     profileDirs: []
   };
@@ -54,6 +56,8 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
       result.clearCache = true;
     } else if (arg === "--no-deobfuscate") {
       result.noDeobfuscate = true;
+    } else if (arg === "--no-cache") {
+      result.noCache = true;
     } else if (arg === "--browser" && argv[i + 1]) {
       result.browsers.push(argv[++i]);
     } else if (arg === "--profile-dir" && argv[i + 1]) {
@@ -101,7 +105,8 @@ async function main(): Promise<void> {
   const scanOptions: ScanOptions = {
     browserFilter: args.browsers.length > 0 ? args.browsers : undefined,
     customProfileDirs: args.profileDirs.length > 0 ? args.profileDirs : undefined,
-    enableDeobfuscation: !args.noDeobfuscate
+    enableDeobfuscation: !args.noDeobfuscate,
+    noCache: args.noCache
   };
 
   if (args.mode === "list-quarantine") {
