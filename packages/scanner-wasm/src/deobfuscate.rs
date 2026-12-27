@@ -11,9 +11,10 @@ use std::collections::{HashMap, HashSet};
 /// Pure-static Rust OXC AST deobfuscator — ZERO JavaScript execution!
 ///
 /// Iterative passes perform:
+///   0. Pure-Rust static unpacking of Dean Edwards `eval(function(p,a,c,k,e,d)...)` packers
 ///   1. Automatic `\xNN` / `\uNNNN` / `\u{...}` string escape decoding (OXC parser + codegen)
 ///   2. Constant string concatenation (`"ev" + "al"` -> `"eval"`) & numeric arithmetic folding
-///   3. Pure-Rust static evaluation of `atob("...")` and `String.fromCharCode(...)`
+///   3. Pure-Rust static evaluation of `atob("...")`, `String.fromCharCode(...)`, `unescape("...")`, and `decodeURIComponent("...")`
 ///   4. Constant unary boolean folding (`!0` -> `true`, `!1` -> `false`)
 ///   5. Immutable string variable & string-array index inlining (`const _0x1 = ["eval"]; _0x1[0]` -> `"eval"`)
 ///   6. Computed property normalization (`globalThis["eval"]` -> `globalThis.eval`)
@@ -24,6 +25,12 @@ pub fn deobfuscate_js(code: &str) -> (String, bool) {
 
     let mut current = code.to_string();
     let mut changed_any = false;
+
+    // Pass 0: Statically unpack Dean Edwards p,a,c,k,e,d packer in pure Rust (zero JS eval!)
+    if let Some(unpacked) = try_unpack_dean_edwards_packer(&current) {
+        current = unpacked;
+        changed_any = true;
+    }
 
     for _pass in 0..5 {
         let (emitted, mutated) = {
@@ -70,6 +77,143 @@ pub fn deobfuscate_js(code: &str) -> (String, bool) {
 
     let final_changed = changed_any && current.trim() != code.trim();
     (current, final_changed)
+}
+
+/// Pure-Rust static unpacker for Dean Edwards `eval(function(p,a,c,k,e,d){...}('payload',base,count,'dict'.split('|')...))`
+/// Performs deterministic base-N word substitution without executing any JavaScript.
+fn try_unpack_dean_edwards_packer(code: &str) -> Option<String> {
+    let marker_idx = code
+        .find("function(p,a,c,k,e,")
+        .or_else(|| code.find("function (p, a, c, k, e,"))?;
+    let tail = &code[marker_idx..];
+    let args_start = tail.find("}(")?;
+    let args = &tail[args_start + 2..];
+
+    let (payload_raw, rest) = parse_js_quoted_string(args.trim_start())?;
+    let rest = rest.trim_start().strip_prefix(',')?.trim_start();
+    let (radix, rest) = parse_usize_prefix(rest)?;
+    if !(2..=62).contains(&radix) {
+        return None;
+    }
+    let rest = rest.trim_start().strip_prefix(',')?.trim_start();
+    let (count, rest) = parse_usize_prefix(rest)?;
+    if count == 0 || count > 200_000 {
+        return None;
+    }
+    let rest = rest.trim_start().strip_prefix(',')?.trim_start();
+    let (dict_raw, _) = parse_js_quoted_string(rest)?;
+    let dict: Vec<&str> = dict_raw.split('|').collect();
+
+    // Decode base-N token to dictionary index
+    fn decode_base_n(tok: &str, radix: usize) -> Option<usize> {
+        let mut val = 0usize;
+        for b in tok.bytes() {
+            let d = match b {
+                b'0'..=b'9' => (b - b'0') as usize,
+                b'a'..=b'z' => (b - b'a' + 10) as usize,
+                b'A'..=b'Z' => (b - b'A' + 36) as usize,
+                _ => return None,
+            };
+            if d >= radix {
+                return None;
+            }
+            val = val.checked_mul(radix)?.checked_add(d)?;
+        }
+        Some(val)
+    }
+
+    let mut out = String::with_capacity(payload_raw.len() * 2);
+    let bytes = payload_raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_alphanumeric() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_alphanumeric() {
+                i += 1;
+            }
+            let word = &payload_raw[start..i];
+            if let Some(idx) = decode_base_n(word, radix) {
+                if idx < count && idx < dict.len() && !dict[idx].is_empty() {
+                    out.push_str(dict[idx]);
+                    continue;
+                }
+            }
+            out.push_str(word);
+        } else {
+            let ch = payload_raw[i..].chars().next()?;
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+
+    if out.trim().is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+fn parse_js_quoted_string(input: &str) -> Option<(String, &str)> {
+    let mut chars = input.char_indices();
+    let (_, quote) = chars.next()?;
+    if quote != '\'' && quote != '"' {
+        return None;
+    }
+    let mut out = String::new();
+    let mut escaped = false;
+    for (idx, ch) in chars {
+        if escaped {
+            match ch {
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                '\\' => out.push('\\'),
+                '\'' => out.push('\''),
+                '"' => out.push('"'),
+                other => out.push(other),
+            }
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == quote {
+            return Some((out, &input[idx + ch.len_utf8()..]));
+        } else {
+            out.push(ch);
+        }
+    }
+    None
+}
+
+fn parse_usize_prefix(input: &str) -> Option<(usize, &str)> {
+    let end = input
+        .bytes()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    if end == 0 {
+        return None;
+    }
+    let num = input[..end].parse::<usize>().ok()?;
+    Some((num, &input[end..]))
+}
+
+fn percent_decode_js(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex_str) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex_str, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).ok()
 }
 
 #[derive(Default)]
@@ -248,7 +392,31 @@ impl<'a> StaticFolder<'a> {
             }
         }
 
-        // 2. String.fromCharCode(101, 118, 97, 108)
+        // 2. unescape("...") / decodeURIComponent("...") / decodeURI("...")
+        let is_percent_decoder = match &call.callee {
+            Expression::Identifier(id) => matches!(
+                id.name.as_str(),
+                "unescape" | "decodeURIComponent" | "decodeURI"
+            ),
+            Expression::StaticMemberExpression(m) => matches!(
+                m.property.name.as_str(),
+                "unescape" | "decodeURIComponent" | "decodeURI"
+            ),
+            _ => false,
+        };
+        if is_percent_decoder && call.arguments.len() == 1 {
+            if let Some(arg_expr) = call.arguments[0].as_expression() {
+                if let Some(encoded) = self.eval_string_expr(arg_expr) {
+                    if encoded.contains('%') {
+                        if let Some(decoded) = percent_decode_js(&encoded) {
+                            return Some(decoded);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. String.fromCharCode(101, 118, 97, 108)
         let is_from_char_code = match &call.callee {
             Expression::StaticMemberExpression(m) => {
                 matches!(&m.object, Expression::Identifier(id) if id.name.as_str() == "String")

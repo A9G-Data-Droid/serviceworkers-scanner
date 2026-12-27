@@ -119,6 +119,56 @@ fn compiled_rules() -> &'static [RuleDef] {
                     Regex::new(r"(?is)new\s+Response\s*\([^)]{0,400}(?:document\.cookie|localStorage\.getItem)").unwrap(),
                 ],
             },
+            RuleDef {
+                id: "rule-eval-packer-stub",
+                title: "Packed / non-alphanumeric JavaScript obfuscation stub",
+                description: "Matches Dean Edwards `eval(function(p,a,c,k,e,d)...)` packers or JSFuck/JJEncode non-alphanumeric obfuscators.",
+                severity: "HIGH",
+                weight: 36,
+                all_of: vec![],
+                any_of: vec![
+                    Regex::new(r"eval\s*\(\s*function\s*\(\s*p\s*,\s*a\s*,\s*c\s*,\s*k\s*,\s*e\s*,\s*[rd]\s*\)").unwrap(),
+                    Regex::new(r"(?:\[\s*\]\s*\+\s*!\s*\[\s*\]|!\s*\[\s*\]\s*\+\s*\[\s*\]){3,}").unwrap(),
+                ],
+            },
+            RuleDef {
+                id: "rule-exfil-webhook-endpoint",
+                title: "Hardcoded Discord/Telegram exfiltration webhook in Service Worker",
+                description: "Service Worker contains a hardcoded Discord webhook or Telegram Bot API endpoint, a high-confidence indicator of credential/cookie stealer exfiltration.",
+                severity: "CRITICAL",
+                weight: 60,
+                all_of: vec![],
+                any_of: vec![
+                    Regex::new(r"(?i)https?://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_-]{20,}").unwrap(),
+                    Regex::new(r"(?i)https?://api\.telegram\.org/bot\d+:[A-Za-z0-9_-]{20,}").unwrap(),
+                ],
+            },
+            RuleDef {
+                id: "rule-fileless-blob-loader",
+                title: "Fileless executable Blob URL script loader",
+                description: "Constructs an in-memory JavaScript Blob via `URL.createObjectURL` and loads it into a worker or `importScripts()`.",
+                severity: "HIGH",
+                weight: 34,
+                all_of: vec![
+                    Regex::new(r"\bnew\s+Blob\s*\(").unwrap(),
+                    Regex::new(r"\bcreateObjectURL\s*\(").unwrap(),
+                    Regex::new(r"(?i)\b(?:importScripts|new\s+Worker|text/javascript|application/javascript)\b").unwrap(),
+                ],
+                any_of: vec![],
+            },
+            RuleDef {
+                id: "rule-ext-csp-header-strip",
+                title: "Extension stripping Content-Security-Policy / X-Frame-Options headers",
+                description: "Removes security response headers (CSP / X-Frame-Options) via declarativeNetRequest or webRequest, commonly used by malicious extensions to enable script injection.",
+                severity: "HIGH",
+                weight: 38,
+                all_of: vec![
+                    Regex::new(r"(?i)\b(?:declarativeNetRequest|onHeadersReceived|modifyHeaders)\b").unwrap(),
+                    Regex::new(r"(?i)content-security-policy|x-frame-options").unwrap(),
+                    Regex::new(r"(?i)\b(?:remove|splice|filter)\b").unwrap(),
+                ],
+                any_of: vec![],
+            },
         ]
     })
 }

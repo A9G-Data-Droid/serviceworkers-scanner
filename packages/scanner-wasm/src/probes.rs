@@ -22,6 +22,8 @@ fn extract_origin(url: &str) -> Option<String> {
         && !scheme.eq_ignore_ascii_case("https")
         && !scheme.eq_ignore_ascii_case("ws")
         && !scheme.eq_ignore_ascii_case("wss")
+        && !scheme.eq_ignore_ascii_case("chrome-extension")
+        && !scheme.eq_ignore_ascii_case("moz-extension")
     {
         return None;
     }
@@ -281,6 +283,14 @@ fn resolve_callee_expr(
     aliases: &HashMap<String, String>,
 ) -> String {
     match expr {
+        Expression::ParenthesizedExpression(p) => {
+            resolve_callee_expr(&p.expression, strings, aliases)
+        }
+        Expression::SequenceExpression(seq) => seq
+            .expressions
+            .last()
+            .map(|last| resolve_callee_expr(last, strings, aliases))
+            .unwrap_or_default(),
         Expression::Identifier(id) => aliases
             .get(id.name.as_str())
             .cloned()
@@ -676,6 +686,58 @@ impl<'a> Visit<'a> for SwProbeVisitor<'a> {
         walk::walk_new_expression(self, expr);
     }
 
+    fn visit_import_expression(&mut self, expr: &ImportExpression<'a>) {
+        // Detect dynamic ES module `import(...)` inside module Service Workers / MV3 extensions
+        match eval_static_string(&expr.source, &self.strings) {
+            None => {
+                // Only flag non-literal dynamic import() if inside a SW event handler or looks like URL concatenation
+                if self.current_event().is_some() {
+                    self.emit(
+                        "sw-remote-import-scripts",
+                        "Dynamic ES module import() inside Service Worker handler".to_string(),
+                        "Dynamic import() receives a non-literal specifier inside a Service Worker event handler.".to_string(),
+                        "HIGH",
+                        34,
+                        expr.span,
+                        vec!["dynamic-import".to_string()],
+                    );
+                }
+            }
+            Some(url_str) => {
+                let lower = url_str.to_ascii_lowercase();
+                let host = extract_host(&url_str);
+                let is_ip = host.as_deref().map(is_ipv4_host).unwrap_or(false);
+                let is_data_blob = lower.starts_with("data:") || lower.starts_with("blob:");
+                let third_party = is_third_party_url(&url_str, self.registration_origin);
+                if is_data_blob || is_ip {
+                    self.emit(
+                        "sw-remote-import-scripts",
+                        "Dynamic import() loading data:/blob: or raw IP module".to_string(),
+                        format!("ES module import() loads untrusted code from \"{url_str}\"."),
+                        "CRITICAL",
+                        52,
+                        expr.span,
+                        vec![url_str],
+                    );
+                } else if third_party && !host.as_deref().map(is_well_known_cdn).unwrap_or(false) {
+                    self.emit(
+                        "sw-remote-import-scripts",
+                        "Third-party remote ES module import()".to_string(),
+                        format!(
+                            "Service Worker imports external ES module from \"{url_str}\" (SW origin: {}).",
+                            self.registration_origin
+                        ),
+                        "HIGH",
+                        34,
+                        expr.span,
+                        vec![url_str],
+                    );
+                }
+            }
+        }
+        walk::walk_import_expression(self, expr);
+    }
+
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         let callee = resolve_callee_expr(&call.callee, &self.strings, &self.aliases);
 
@@ -701,9 +763,26 @@ impl<'a> Visit<'a> for SwProbeVisitor<'a> {
 
         let ev = self.current_event().map(|s| s.to_string());
 
-        // 1. sw-dynamic-eval
-        if callee == "eval" || callee == "Function" {
-            let benign_polyfill = callee == "Function"
+        // 1. sw-dynamic-eval (also catches `.constructor.constructor("...")` Function bypasses
+        //    and string-eval `setTimeout("code", 0)` / `setInterval("code", 0)`)
+        let is_constructor_function_bypass = callee.ends_with(".constructor.constructor")
+            || callee == "constructor.constructor";
+        let is_timer_string_eval = matches!(callee.as_str(), "setTimeout" | "setInterval")
+            && call.arguments.first().and_then(|a| a.as_expression()).map(|arg_expr| {
+                if let Some(code_str) = eval_static_string(arg_expr, &self.strings) {
+                    // Flag string-arg timers that contain actual JS calls/statements (not empty strings)
+                    code_str.contains('(') || code_str.contains(';') || code_str.contains("eval")
+                } else {
+                    false
+                }
+            }).unwrap_or(false);
+
+        if callee == "eval"
+            || callee == "Function"
+            || is_constructor_function_bypass
+            || is_timer_string_eval
+        {
+            let benign_polyfill = (callee == "Function" || is_constructor_function_bypass)
                 && call.arguments.len() == 1
                 && call.arguments[0]
                     .as_expression()
@@ -711,36 +790,85 @@ impl<'a> Visit<'a> for SwProbeVisitor<'a> {
                     .map(|s| is_benign_global_polyfill(&s))
                     .unwrap_or(false);
             if !benign_polyfill {
-            let in_crit = matches!(ev.as_deref(), Some("push" | "fetch" | "message" | "sync"));
-            let mut inds = vec![callee.clone()];
-            if let Some(e) = &ev {
-                inds.push(format!("event:{e}"));
+                let in_crit = matches!(ev.as_deref(), Some("push" | "fetch" | "message" | "sync"));
+                let sink_label = if is_constructor_function_bypass {
+                    "constructor.constructor (Function bypass)".to_string()
+                } else if is_timer_string_eval {
+                    format!("{callee}(string)")
+                } else {
+                    callee.clone()
+                };
+                let mut inds = vec![sink_label.clone()];
+                if let Some(e) = &ev {
+                    inds.push(format!("event:{e}"));
+                }
+                self.emit(
+                    "sw-dynamic-eval",
+                    if in_crit {
+                        format!(
+                            "Dynamic code execution ({sink_label}) inside '{}' Service Worker handler",
+                            ev.as_deref().unwrap_or("")
+                        )
+                    } else {
+                        format!("Dynamic code execution ({sink_label}) in Service Worker")
+                    },
+                    if in_crit {
+                        format!(
+                            "Service Worker invokes {sink_label} inside a '{}' event listener, a primary pattern for remote code execution (Shadow Workers / Push RCE).",
+                            ev.as_deref().unwrap_or("")
+                        )
+                    } else {
+                        format!(
+                            "Service Worker invokes {sink_label}, enabling arbitrary code execution outside static script caching."
+                        )
+                    },
+                    if in_crit || is_constructor_function_bypass {
+                        "CRITICAL"
+                    } else {
+                        "HIGH"
+                    },
+                    if in_crit || is_constructor_function_bypass {
+                        55
+                    } else {
+                        32
+                    },
+                    call.span,
+                    inds,
+                );
             }
-            self.emit(
-                "sw-dynamic-eval",
-                if in_crit {
-                    format!(
-                        "Dynamic code execution ({callee}) inside '{}' Service Worker handler",
-                        ev.as_deref().unwrap_or("")
-                    )
-                } else {
-                    format!("Dynamic code execution ({callee}) in Service Worker")
-                },
-                if in_crit {
-                    format!(
-                        "Service Worker invokes {callee}() inside a '{}' event listener, a primary pattern for remote code execution (Shadow Workers / Push RCE).",
-                        ev.as_deref().unwrap_or("")
-                    )
-                } else {
-                    format!(
-                        "Service Worker invokes {callee}(), enabling arbitrary code execution outside static script caching."
-                    )
-                },
-                if in_crit { "CRITICAL" } else { "HIGH" },
-                if in_crit { 55 } else { 32 },
-                call.span,
-                inds,
-            );
+        }
+
+        // MV3 Browser Extension privilege-abuse probes (`chrome.*` / `browser.*`)
+        if matches!(
+            callee.as_str(),
+            "chrome.cookies.getAll"
+                | "browser.cookies.getAll"
+                | "chrome.cookies.get"
+                | "browser.cookies.get"
+        ) {
+            self.reads_sensitive = true;
+            self.sensitive_indicators.push(callee.clone());
+        }
+
+        if matches!(
+            callee.as_str(),
+            "chrome.tabs.executeScript" | "browser.tabs.executeScript"
+        ) {
+            let s = (call.span.start as usize).min(self.code.len());
+            let e = (call.span.end as usize).min(self.code.len());
+            if self.code.is_char_boundary(s) && self.code.is_char_boundary(e) {
+                let slice = &self.code[s..e];
+                if slice.contains("code:") && !slice.contains("file:") {
+                    self.emit(
+                        "ext-dynamic-script-injection",
+                        "Extension injects inline/dynamic JS via tabs.executeScript({ code })".to_string(),
+                        "Browser extension injects raw JS strings into web pages via tabs.executeScript({ code }), a common pattern in trojanized/hijacked extensions.".to_string(),
+                        "HIGH",
+                        36,
+                        call.span,
+                        vec![callee.clone()],
+                    );
+                }
             }
         }
 
