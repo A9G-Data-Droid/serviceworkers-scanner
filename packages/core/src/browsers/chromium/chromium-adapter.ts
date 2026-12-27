@@ -1,26 +1,19 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { createTempSnapshotDir, snapshotDirectory, snapshotFile } from "../../platform/snapshot.js";
 import type {
   ChromiumStorageLocator,
   DiscoveredProfile,
   ExtractedScript,
   ServiceWorkerRegistration
 } from "../../types/index.js";
+import { type BrowserAdapter, computeSha256, extractOrigin, makeWorkerId } from "../adapter.js";
+import { extractExtensionIdFromUrl, loadChromiumExtensionMap } from "../extensions.js";
 import {
-  createTempSnapshotDir,
-  snapshotDirectory,
-  snapshotFile
-} from "../../platform/snapshot.js";
-import {
-  computeSha256,
-  extractOrigin,
-  makeWorkerId,
-  type BrowserAdapter
-} from "../adapter.js";
-import {
-  extractExtensionIdFromUrl,
-  loadChromiumExtensionMap
-} from "../extensions.js";
+  type BlockfileCacheEntry,
+  isBlockfileCacheDirectory,
+  readBlockfileCacheDirectory
+} from "./blockfile-cache.js";
 import { discoverChromiumProfiles } from "./discovery.js";
 import { readServiceWorkerLevelDb } from "./leveldb.js";
 import {
@@ -29,10 +22,6 @@ import {
   readSimpleCacheDirectory,
   type SimpleCacheEntry
 } from "./simple-cache.js";
-import {
-  isBlockfileCacheDirectory,
-  readBlockfileCacheDirectory
-} from "./blockfile-cache.js";
 
 async function dirExists(p: string): Promise<boolean> {
   try {
@@ -82,18 +71,44 @@ async function readTargetedSimpleCache(
     })
   );
 
-  // Fallback only if some keys used collision suffixes (e.g. `<hash>_1_0`) or non-standard names
-  if (missingKeys.length > 0 && result.size === 0) {
-    // Only scan directory if targeted lookup didn't find Simple Cache entries at all
-    // (e.g. legacy Blockfile cache or non-standard filenames)
-    let dirEntries;
+  // Fallback if any keys missed direct `<hash>_0` lookup (e.g. hash collision suffixes like `<hash>_1_0`
+  // or alternate cache filenames): first check collision-suffixed files for missing hashes, then scan remaining `_0` files.
+  if (missingKeys.length > 0) {
+    let dirEntries: string[];
     try {
       dirEntries = await fs.readdir(scriptCacheDir);
     } catch {
       return result;
     }
-    const hasSimpleFiles = dirEntries.some((f) => f.endsWith("_0"));
-    if (hasSimpleFiles) {
+    const missingSet = new Set(missingKeys);
+    const missingHashes = new Set(missingKeys.map((k) => computeSimpleCacheEntryHash(k)));
+    const candidateFiles = dirEntries.filter((f) => {
+      if (!f.endsWith("_0")) return false;
+      const prefix = f.split("_")[0];
+      return missingHashes.has(prefix) && f !== `${prefix}_0`;
+    });
+
+    await Promise.all(
+      candidateFiles.map(async (fileName) => {
+        const srcPath = path.join(scriptCacheDir, fileName);
+        const destPath = path.join(snapCacheDir, fileName);
+        if (await snapshotFile(srcPath, destPath)) {
+          try {
+            const buf = await fs.readFile(destPath);
+            const parsed = parseSimpleCacheFile(buf, srcPath);
+            if (parsed && missingSet.has(parsed.key)) {
+              result.set(parsed.key, parsed);
+              missingSet.delete(parsed.key);
+            }
+          } catch {
+            // Skip malformed entry
+          }
+        }
+      })
+    );
+
+    // Full directory scan only if keys are still missing and `_0` files exist
+    if (missingSet.size > 0 && result.size === 0 && dirEntries.some((f) => f.endsWith("_0"))) {
       await snapshotDirectory(scriptCacheDir, snapCacheDir);
       const all = await readSimpleCacheDirectory(snapCacheDir);
       for (const [k, v] of all) {
@@ -178,7 +193,7 @@ export class ChromiumAdapter implements BrowserAdapter {
         ? await readTargetedSimpleCache(scriptCacheDir, snapCacheDir, neededKeys)
         : new Map<string, SimpleCacheEntry>();
 
-      let blockfileEntries = new Map();
+      let blockfileEntries = new Map<string, BlockfileCacheEntry>();
       if (
         hasScriptCache &&
         simpleEntries.size === 0 &&
@@ -189,7 +204,9 @@ export class ChromiumAdapter implements BrowserAdapter {
       }
 
       for (const rawReg of dbResult.registrations) {
-        const origin = extractOrigin(rawReg.data.scopeUrl || rawReg.data.scriptUrl || rawReg.originKey);
+        const origin = extractOrigin(
+          rawReg.data.scopeUrl || rawReg.data.scriptUrl || rawReg.originKey
+        );
         const scripts: ExtractedScript[] = [];
         const extractionNotes: string[] = [];
 
@@ -206,19 +223,17 @@ export class ChromiumAdapter implements BrowserAdapter {
 
         for (const res of resourceRecords) {
           const isMain = res.url === rawReg.data.scriptUrl || resourceRecords.length === 1;
-          const simpleMatch =
-            simpleEntries.get(res.resourceId) ?? simpleEntries.get(res.url);
-          const blockMatch =
-            !simpleMatch
-              ? blockfileEntries.get(res.resourceId) ?? blockfileEntries.get(res.url)
-              : undefined;
+          const simpleMatch = simpleEntries.get(res.resourceId) ?? simpleEntries.get(res.url);
+          const blockMatch = !simpleMatch
+            ? (blockfileEntries.get(res.resourceId) ?? blockfileEntries.get(res.url))
+            : undefined;
 
           const matched = simpleMatch ?? blockMatch;
           if (matched) {
             // Detect false-empty extraction vs genuinely 0-byte script on disk:
             // If LevelDB reports size_bytes > 0 (or raw cache stream had bytes) yet extracted body
             // is 0 bytes, classify as extraction failure rather than silently marking CLEAN.
-            const expectedSize = res.sizeBytes > 0 ? res.sizeBytes : 0;
+            const expectedSize = Math.max(res.sizeBytes, 0);
             if (matched.body.length === 0 && (expectedSize > 0 || matched.rawStream1Bytes > 0)) {
               extractionNotes.push(
                 `Extraction failure for ${res.url} (resource ${res.resourceId}): expected ${expectedSize || matched.rawStream1Bytes} bytes on disk, but extracted 0 bytes from ScriptCache.`

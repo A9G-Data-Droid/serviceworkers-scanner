@@ -1,9 +1,6 @@
 import { parentPort, workerData } from "node:worker_threads";
 import type { ServiceWorkerRegistration } from "../types/index.js";
-import {
-  initWasmFromPrecompiledModule,
-  type WasmSecurityInfo
-} from "../wasm/scanner-wasm.js";
+import { initWasmFromPrecompiledModule, type WasmSecurityInfo } from "../wasm/scanner-wasm.js";
 import { scanServiceWorkerRegistration } from "./pipeline.js";
 
 interface WorkerInitData {

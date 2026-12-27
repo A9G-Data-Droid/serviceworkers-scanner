@@ -2,22 +2,11 @@ export type BrowserEngine = "chromium" | "gecko";
 
 export type PlatformKind = "linux" | "win32" | "darwin";
 
-export type ThreatLevel =
-  | "CRITICAL"
-  | "HIGH"
-  | "MEDIUM"
-  | "LOW"
-  | "CLEAN"
-  | "UNEXTRACTED";
+export type ThreatLevel = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "CLEAN" | "UNEXTRACTED";
 
 export type FindingSeverity = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "INFO";
 
-export type FindingSource =
-  | "triage"
-  | "deobfuscator"
-  | "js-x-ray"
-  | "sw-probe"
-  | "rule";
+export type FindingSource = "triage" | "deobfuscator" | "js-x-ray" | "sw-probe" | "rule";
 
 export type DistributionChannel = "native" | "flatpak" | "snap" | "custom";
 
@@ -289,7 +278,12 @@ export interface ReinstallBlocker {
   block(
     origin: string,
     profiles: DiscoveredProfile[],
-    options?: { reason?: string; force?: boolean; blocklistPath?: string; quarantineBaseDir?: string }
+    options?: {
+      reason?: string;
+      force?: boolean;
+      blocklistPath?: string;
+      quarantineBaseDir?: string;
+    }
   ): Promise<BlockOperationResult[]>;
   unblock(
     origin: string,
@@ -307,7 +301,6 @@ export interface ScanOptions {
   }>;
   browserFilter?: string[];
   enableDeobfuscation?: boolean;
-  deobfuscationTimeoutMs?: number;
   blocklistPath?: string;
   /** Skip content-hash scan cache and force re-analysis of every script */
   noCache?: boolean;

@@ -533,3 +533,53 @@ impl<'a> VisitMut<'a> for StaticFolder<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folds_escapes_arrays_base64_charcode_and_member_access() {
+        let src = r#"
+            const _0x1 = ["\x65\x76\x61\x6c", "https://c2.evil.tld"];
+            const fn = globalThis[_0x1[0]];
+            const u = atob("aHR0cHM6Ly9kcm9wLmV2aWwudGxk");
+            const s = String.fromCharCode(101, 118, 97, 108);
+            const p = unescape("%65%76%61%6c");
+            const b = !0;
+        "#;
+        let (out, changed) = deobfuscate_js(src);
+        assert!(changed);
+        assert!(out.contains("globalThis.eval"));
+        assert!(out.contains("https://drop.evil.tld"));
+        assert!(out.contains("\"eval\""));
+        assert!(out.contains("true"));
+    }
+
+    #[test]
+    fn does_not_inline_reassigned_variables() {
+        let src = r#"
+            let target = "safe";
+            target = "mutated";
+            console.log(target);
+        "#;
+        let (out, _) = deobfuscate_js(src);
+        assert!(out.contains("console.log(target)"));
+    }
+
+    #[test]
+    fn unpacks_dean_edwards_packer_statically() {
+        let packed = r#"eval(function(p,a,c,k,e,d){return p}('0.1("2",3=>{4(3.5.6())})',7,7,'self|addEventListener|push|e|eval|data|text'.split('|'),0,{}))"#;
+        let (out, changed) = deobfuscate_js(packed);
+        assert!(changed);
+        assert!(out.contains("self.addEventListener(\"push\""));
+        assert!(out.contains("eval(e.data.text())"));
+    }
+
+    #[test]
+    fn handles_malformed_js_without_panicking() {
+        let (out, changed) = deobfuscate_js("{{{ invalid syntax %%%");
+        assert!(!changed);
+        assert_eq!(out, "{{{ invalid syntax %%%");
+    }
+}

@@ -1,9 +1,6 @@
 import crypto from "node:crypto";
 import zlib from "node:zlib";
-import type {
-  DiscoveredProfile,
-  ServiceWorkerRegistration
-} from "../types/index.js";
+import type { DiscoveredProfile, ServiceWorkerRegistration } from "../types/index.js";
 
 export interface BrowserAdapter {
   readonly engine: "chromium" | "gecko";
@@ -33,11 +30,7 @@ export function computeSha256(data: string | Buffer): string {
   return crypto.createHash("sha256").update(data).digest("hex");
 }
 
-export function makeWorkerId(
-  browserId: string,
-  profileDir: string,
-  uniqueKey: string
-): string {
+export function makeWorkerId(browserId: string, profileDir: string, uniqueKey: string): string {
   return crypto
     .createHash("sha256")
     .update(`${browserId}|${profileDir}|${uniqueKey}`)
@@ -45,37 +38,50 @@ export function makeWorkerId(
     .slice(0, 16);
 }
 
+/** Maximum decompressed HTTP script body size (32 MiB) to prevent decompression bomb DoS. */
+export const MAX_DECOMPRESSED_BODY_BYTES = 32 * 1024 * 1024;
+
+function isMaxOutputLengthError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const code = (err as { code?: string }).code;
+  return code === "ERR_BUFFER_TOO_LARGE";
+}
+
 /**
  * Decompresses an HTTP response body according to Content-Encoding (gzip, br, deflate)
- * or magic bytes if Content-Encoding was omitted.
+ * or magic bytes if Content-Encoding was omitted, bounded by MAX_DECOMPRESSED_BODY_BYTES.
  */
-export function decompressHttpBody(
-  raw: Buffer,
-  contentEncoding?: string
-): Buffer {
+export function decompressHttpBody(raw: Buffer, contentEncoding?: string): Buffer {
   if (raw.length === 0) return raw;
   const enc = (contentEncoding ?? "").toLowerCase().trim();
+  const limitOpts = { maxOutputLength: MAX_DECOMPRESSED_BODY_BYTES };
 
   try {
     if (enc.includes("gzip") || enc.includes("x-gzip")) {
-      return zlib.gunzipSync(raw);
+      return zlib.gunzipSync(raw, limitOpts);
     }
     if (enc.includes("br")) {
-      return zlib.brotliDecompressSync(raw);
+      return zlib.brotliDecompressSync(raw, limitOpts);
     }
     if (enc.includes("deflate")) {
       try {
-        return zlib.inflateSync(raw);
-      } catch {
-        return zlib.inflateRawSync(raw);
+        return zlib.inflateSync(raw, limitOpts);
+      } catch (err) {
+        if (isMaxOutputLengthError(err)) throw err;
+        return zlib.inflateRawSync(raw, limitOpts);
       }
     }
     // Auto-detect gzip magic bytes 1f 8b if header wasn't parsed
     if (raw.length >= 2 && raw[0] === 0x1f && raw[1] === 0x8b) {
-      return zlib.gunzipSync(raw);
+      return zlib.gunzipSync(raw, limitOpts);
     }
-  } catch {
-    // Fall back to raw bytes if decompression fails
+  } catch (err) {
+    if (isMaxOutputLengthError(err)) {
+      throw new Error(
+        `HTTP body decompression exceeded ${MAX_DECOMPRESSED_BODY_BYTES} byte safety limit`
+      );
+    }
+    // Fall back to raw bytes if stream was not actually compressed
   }
   return raw;
 }

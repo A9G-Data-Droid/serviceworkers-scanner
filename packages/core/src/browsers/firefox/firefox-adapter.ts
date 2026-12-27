@@ -1,33 +1,22 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import {
+  createTempSnapshotDir,
+  snapshotFile,
+  snapshotSqliteWithWal
+} from "../../platform/snapshot.js";
 import type {
   DiscoveredProfile,
   ExtractedScript,
   FirefoxStorageLocator,
   ServiceWorkerRegistration
 } from "../../types/index.js";
-import {
-  createTempSnapshotDir,
-  snapshotFile,
-  snapshotSqliteWithWal
-} from "../../platform/snapshot.js";
-import {
-  computeSha256,
-  extractOrigin,
-  makeWorkerId,
-  type BrowserAdapter
-} from "../adapter.js";
-import {
-  extractExtensionIdFromUrl,
-  loadFirefoxExtensionMap
-} from "../extensions.js";
-import { discoverFirefoxProfiles } from "./discovery.js";
-import {
-  originToGeckoStorageDirName,
-  parseServiceWorkerTxt
-} from "./registrar.js";
+import { type BrowserAdapter, computeSha256, extractOrigin, makeWorkerId } from "../adapter.js";
+import { extractExtensionIdFromUrl, loadFirefoxExtensionMap } from "../extensions.js";
 import { readFirefoxCachesSqlite } from "./cache-sqlite.js";
+import { discoverFirefoxProfiles } from "./discovery.js";
 import { readMorgueBody, resolveMorgueFile } from "./morgue-snappy.js";
+import { originToGeckoStorageDirName, parseServiceWorkerTxt } from "./registrar.js";
 
 async function pathExists(p: string): Promise<boolean> {
   try {
@@ -97,10 +86,7 @@ export class FirefoxAdapter implements BrowserAdapter {
           const origin = entry.origin || extractOrigin(entry.scope || entry.scriptSpec);
           const baseSanitized = originToGeckoStorageDirName(origin, "");
           const baseSanitizedLower = baseSanitized.toLowerCase();
-          const dirName = originToGeckoStorageDirName(
-            origin,
-            entry.originAttributesSuffix
-          );
+          const dirName = originToGeckoStorageDirName(origin, entry.originAttributesSuffix);
 
           // Search default, permanent, and temporary Gecko QuotaManager buckets
           let originDir = path.join(storageBuckets[0], dirName);
@@ -155,6 +141,7 @@ export class FirefoxAdapter implements BrowserAdapter {
           const scripts: ExtractedScript[] = [];
           const extractionNotes: string[] = [];
           const morgueBodyIds: string[] = [];
+          let hadExtractionFailure = false;
 
           if (hasCachesSqlite) {
             const entrySnapDir = path.join(snap.rootDir, `entry-${i}`);
@@ -162,19 +149,17 @@ export class FirefoxAdapter implements BrowserAdapter {
 
             if (snapSqlite) {
               const targetNames = [entry.activeCacheName, entry.waitingCacheName].filter(Boolean);
-              const sqliteRes = readFirefoxCachesSqlite(
-                snapSqlite,
-                targetNames,
-                entry.scriptSpec
-              );
+              const sqliteRes = readFirefoxCachesSqlite(snapSqlite, targetNames, entry.scriptSpec);
               localErrors.push(...sqliteRes.warnings);
               if (sqliteRes.warnings.length > 0) {
                 extractionNotes.push(...sqliteRes.warnings);
+                hadExtractionFailure = true;
               }
               if (sqliteRes.entries.length === 0) {
                 extractionNotes.push(
                   `No matching cache entries found in ${cachesSqlite} for cacheName=${entry.activeCacheName || "(none)"} / script=${entry.scriptSpec}`
                 );
+                hadExtractionFailure = true;
               }
 
               // Snapshot and decompress ONLY the referenced morgue/*.final body files in parallel
@@ -204,6 +189,7 @@ export class FirefoxAdapter implements BrowserAdapter {
                         extractionNotes.push(
                           `Extraction failure for ${row.requestUrl || entry.scriptSpec} (morgue ${row.responseBodyId}): raw file is ${rawStat.size} bytes on disk, but decompression returned 0 bytes.`
                         );
+                        hadExtractionFailure = true;
                         return;
                       }
                       if (body.length === 0) {
@@ -226,11 +212,13 @@ export class FirefoxAdapter implements BrowserAdapter {
                       extractionNotes.push(
                         `Failed decompressing morgue body ${row.responseBodyId}: ${(err as Error).message}`
                       );
+                      hadExtractionFailure = true;
                     }
                   } else {
                     extractionNotes.push(
                       `Morgue file for UUID ${row.responseBodyId} (${row.requestUrl}) not found on disk`
                     );
+                    hadExtractionFailure = true;
                   }
                 })
               );
@@ -239,18 +227,16 @@ export class FirefoxAdapter implements BrowserAdapter {
             extractionNotes.push(
               `Dormant registration: origin storage exists (${originDir}), but its Service Worker script cache (cache/caches.sqlite) was cleared or evicted by Firefox. No script code remains on disk; safe to remove.`
             );
+            hadExtractionFailure = true;
           } else {
             extractionNotes.push(
               `Stale/evicted registration in serviceworker.txt: no origin storage directory for ${origin} exists under storage/{default,permanent,temporary}/ (cleared or evicted by Firefox QuotaManager). No script code exists on disk; safe to remove.`
             );
+            hadExtractionFailure = true;
           }
 
           const extractionStatus: ServiceWorkerRegistration["extractionStatus"] =
-            scripts.length === 0
-              ? "unextracted"
-              : extractionNotes.length > 0
-                ? "partial"
-                : "extracted";
+            scripts.length === 0 ? "unextracted" : hadExtractionFailure ? "partial" : "extracted";
 
           const locator: FirefoxStorageLocator = {
             engine: "gecko",
@@ -264,9 +250,7 @@ export class FirefoxAdapter implements BrowserAdapter {
             morgueBodyIds
           };
 
-          const extRef = extractExtensionIdFromUrl(
-            entry.scope || entry.scriptSpec || origin
-          );
+          const extRef = extractExtensionIdFromUrl(entry.scope || entry.scriptSpec || origin);
           const extensionInfo = extRef ? extensionMap.get(extRef.id) : undefined;
 
           const reg: ServiceWorkerRegistration = {

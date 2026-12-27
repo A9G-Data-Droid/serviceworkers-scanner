@@ -1,9 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type {
-  AuditReportView,
-  BlocklistRecordView,
-  QuarantineEntryView
-} from "./types";
+import type { AuditReportView, BlocklistRecordView, QuarantineEntryView } from "./types";
 
 export interface SidecarDiagnosticsView {
   nodeBin: string | null;
@@ -43,10 +39,7 @@ function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-async function callSidecar<T>(
-  method: string,
-  params: Record<string, unknown> = {}
-): Promise<T> {
+async function callSidecar<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
   if (!isTauriRuntime()) {
     throw new Error(
       "Tauri IPC bridge is unavailable. Launch the compiled Tauri desktop app (not a regular browser tab) or use the terminal TUI (`npm start`)."
@@ -65,8 +58,9 @@ export const sidecarApi = {
     return invoke<SidecarDiagnosticsView>("get_sidecar_diagnostics");
   },
   ping: () => callSidecar<{ ok: boolean; version: string; nodeVersion: string }>("ping"),
-  scan: (options: { browserFilter?: string[]; enableDeobfuscation?: boolean; noCache?: boolean } = {}) =>
-    callSidecar<AuditReportView>("audit.scan", options),
+  scan: (
+    options: { browserFilter?: string[]; enableDeobfuscation?: boolean; noCache?: boolean } = {}
+  ) => callSidecar<AuditReportView>("audit.scan", options),
   refreshProfiles: (profileDirs: string[]) =>
     callSidecar<AuditReportView>("audit.refreshProfiles", { profileDirs }),
   removeWorkers: (params: {
@@ -92,20 +86,14 @@ export const sidecarApi = {
       }>
     >("worker.removeAll", params),
   blockOrigin: (origin: string, reason?: string) =>
-    callSidecar<Array<{ origin: string; success: boolean; error?: string }>>(
-      "blocker.block",
-      {
-        origin,
-        reason
-      }
-    ),
+    callSidecar<Array<{ origin: string; success: boolean; error?: string }>>("blocker.block", {
+      origin,
+      reason
+    }),
   unblockOrigin: (origin: string) =>
-    callSidecar<Array<{ origin: string; success: boolean; error?: string }>>(
-      "blocker.unblock",
-      {
-        origin
-      }
-    ),
+    callSidecar<Array<{ origin: string; success: boolean; error?: string }>>("blocker.unblock", {
+      origin
+    }),
   listBlocked: () => callSidecar<BlocklistRecordView[]>("blocker.list"),
   listQuarantine: () => callSidecar<QuarantineEntryView[]>("quarantine.list"),
   restoreQuarantine: (quarantineId: string) =>

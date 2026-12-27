@@ -1,3 +1,4 @@
+import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -43,7 +44,7 @@ export async function snapshotDirectory(
 
   async function copyRec(currentSrc: string, currentDest: string, depth: number): Promise<void> {
     if (depth > maxDepth) return;
-    let entries;
+    let entries: Dirent[];
     try {
       entries = await fs.readdir(currentSrc, { withFileTypes: true });
     } catch {

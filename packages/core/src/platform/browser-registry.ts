@@ -11,11 +11,7 @@ export interface PlatformEnv {
 
 export function getDefaultPlatformEnv(): PlatformEnv {
   const platform =
-    process.platform === "win32"
-      ? "win32"
-      : process.platform === "darwin"
-        ? "darwin"
-        : "linux";
+    process.platform === "win32" ? "win32" : process.platform === "darwin" ? "darwin" : "linux";
   return {
     platform,
     homeDir: os.homedir(),
@@ -48,9 +44,7 @@ export const BROWSER_REGISTRY: readonly BrowserDefinition[] = [
       linux: ["chrome", "google-chrome-beta"],
       win32: ["chrome.exe"]
     },
-    linuxPaths: [
-      { channel: "native", relativeToHome: ".config/google-chrome-beta" }
-    ],
+    linuxPaths: [{ channel: "native", relativeToHome: ".config/google-chrome-beta" }],
     windowsPaths: [{ envVar: "LOCALAPPDATA", relativePath: "Google\\Chrome Beta\\User Data" }]
   },
   {
@@ -61,9 +55,7 @@ export const BROWSER_REGISTRY: readonly BrowserDefinition[] = [
       linux: ["chrome", "google-chrome-unstable"],
       win32: ["chrome.exe"]
     },
-    linuxPaths: [
-      { channel: "native", relativeToHome: ".config/google-chrome-unstable" }
-    ],
+    linuxPaths: [{ channel: "native", relativeToHome: ".config/google-chrome-unstable" }],
     windowsPaths: [{ envVar: "LOCALAPPDATA", relativePath: "Google\\Chrome SxS\\User Data" }]
   },
   {
@@ -76,10 +68,15 @@ export const BROWSER_REGISTRY: readonly BrowserDefinition[] = [
     },
     linuxPaths: [
       { channel: "native", relativeToHome: ".config/BraveSoftware/Brave-Browser" },
-      { channel: "flatpak", relativeToHome: ".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser" },
+      {
+        channel: "flatpak",
+        relativeToHome: ".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser"
+      },
       { channel: "snap", relativeToHome: "snap/brave/current/.config/BraveSoftware/Brave-Browser" }
     ],
-    windowsPaths: [{ envVar: "LOCALAPPDATA", relativePath: "BraveSoftware\\Brave-Browser\\User Data" }]
+    windowsPaths: [
+      { envVar: "LOCALAPPDATA", relativePath: "BraveSoftware\\Brave-Browser\\User Data" }
+    ]
   },
   {
     id: "brave-beta",
@@ -89,10 +86,10 @@ export const BROWSER_REGISTRY: readonly BrowserDefinition[] = [
       linux: ["brave", "brave-browser-beta"],
       win32: ["brave.exe"]
     },
-    linuxPaths: [
-      { channel: "native", relativeToHome: ".config/BraveSoftware/Brave-Browser-Beta" }
-    ],
-    windowsPaths: [{ envVar: "LOCALAPPDATA", relativePath: "BraveSoftware\\Brave-Browser-Beta\\User Data" }]
+    linuxPaths: [{ channel: "native", relativeToHome: ".config/BraveSoftware/Brave-Browser-Beta" }],
+    windowsPaths: [
+      { envVar: "LOCALAPPDATA", relativePath: "BraveSoftware\\Brave-Browser-Beta\\User Data" }
+    ]
   },
   {
     id: "brave-nightly",
@@ -105,7 +102,9 @@ export const BROWSER_REGISTRY: readonly BrowserDefinition[] = [
     linuxPaths: [
       { channel: "native", relativeToHome: ".config/BraveSoftware/Brave-Browser-Nightly" }
     ],
-    windowsPaths: [{ envVar: "LOCALAPPDATA", relativePath: "BraveSoftware\\Brave-Browser-Nightly\\User Data" }]
+    windowsPaths: [
+      { envVar: "LOCALAPPDATA", relativePath: "BraveSoftware\\Brave-Browser-Nightly\\User Data" }
+    ]
   },
   {
     id: "chromium",
@@ -247,9 +246,10 @@ export function resolveBrowserRoots(
   env: PlatformEnv = getDefaultPlatformEnv(),
   browserFilter?: string[]
 ): ResolvedBrowserRoot[] {
-  const filterSet = browserFilter && browserFilter.length > 0
-    ? new Set(browserFilter.map((b) => b.toLowerCase()))
-    : null;
+  const filterSet =
+    browserFilter && browserFilter.length > 0
+      ? new Set(browserFilter.map((b) => b.toLowerCase()))
+      : null;
 
   const results: ResolvedBrowserRoot[] = [];
   const pathImpl = env.platform === "win32" ? path.win32 : path.posix;
@@ -269,7 +269,7 @@ export function resolveBrowserRoots(
           userDataDir: pathImpl.join(base, winPath.relativePath)
         });
       }
-    } else {
+    } else if (env.platform === "linux") {
       for (const linuxPath of browser.linuxPaths) {
         results.push({
           browser,

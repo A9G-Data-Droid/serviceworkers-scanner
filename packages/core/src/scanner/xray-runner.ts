@@ -27,15 +27,13 @@ const XRAY_WARNING_MAP: Record<string, XRayWarningMeta> = {
     title: "Encoded literal payload detected",
     severity: "MEDIUM",
     weight: 14,
-    description:
-      "Hexadecimal, base64, or obfuscated string literal detected in AST."
+    description: "Hexadecimal, base64, or obfuscated string literal detected in AST."
   },
   "shady-link": {
     title: "Suspicious / shady URL literal detected",
     severity: "HIGH",
     weight: 22,
-    description:
-      "Hardcoded URL with suspicious TLD, IP address, or shortener detected."
+    description: "Hardcoded URL with suspicious TLD, IP address, or shortener detected."
   },
   "unsafe-import": {
     title: "Dynamic or unsafe import detected",
@@ -47,14 +45,14 @@ const XRAY_WARNING_MAP: Record<string, XRayWarningMeta> = {
     title: "Suspicious global or prototype assignment",
     severity: "MEDIUM",
     weight: 14,
-    description:
-      "Assignment mutating sensitive global object or prototype chain detected."
+    description: "Assignment mutating sensitive global object or prototype chain detected."
   },
   "prototype-pollution": {
     title: "Prototype reference or guard detected",
     severity: "INFO",
     weight: 2,
-    description: "Reference to __proto__ or prototype chain (often a sanitizer guard in bundled libraries)."
+    description:
+      "Reference to __proto__ or prototype chain (often a sanitizer guard in bundled libraries)."
   },
   "monkey-patch": {
     title: "Prototype / built-in property patch",
@@ -78,7 +76,8 @@ const XRAY_WARNING_MAP: Record<string, XRayWarningMeta> = {
     title: "High density of 1-character obfuscated identifiers",
     severity: "LOW",
     weight: 6,
-    description: "Script exhibits abnormally high ratio of short identifiers (common in minified bundles)."
+    description:
+      "Script exhibits abnormally high ratio of short identifiers (common in minified bundles)."
   },
   "suspicious-literal": {
     title: "Suspicious high-entropy literal",
@@ -121,7 +120,10 @@ function normalizeLocation(loc: unknown): CodeLocation | undefined {
       endColumn: end ? Number(end[1]) : undefined
     };
   }
-  const obj = loc as { start?: { line?: number; column?: number }; end?: { line?: number; column?: number } };
+  const obj = loc as {
+    start?: { line?: number; column?: number };
+    end?: { line?: number; column?: number };
+  };
   if (obj.start && typeof obj.start.line === "number") {
     return {
       line: obj.start.line,
@@ -179,9 +181,7 @@ export function runJsXRay(
 
       // Skip CJS/Webpack bundler module loader false positives (`e[a](r,r.exports,n)`)
       const isBundledRuntime =
-        /\b__webpack_require__\b|loaded\s*:\s*!1\s*,\s*exports\s*:\s*\{\}|\.exports\s*=/.test(
-          code
-        );
+        /\b__webpack_require__\b|loaded\s*:\s*!1\s*,\s*exports\s*:\s*\{\}|\.exports\s*=/.test(code);
       if (kind === "unsafe-import" && isBundledRuntime) {
         continue;
       }
@@ -252,9 +252,11 @@ export function runJsXRay(
     }
 
     // Extract URLs/IPs collected by js-x-ray if present
-    const collectables = (report as unknown as {
-      collectables?: Map<string, Iterable<{ value?: string }>>;
-    }).collectables;
+    const collectables = (
+      report as unknown as {
+        collectables?: Map<string, Iterable<{ value?: string }>>;
+      }
+    ).collectables;
     if (collectables && typeof collectables.get === "function") {
       const urlSet = collectables.get("url");
       if (urlSet) {

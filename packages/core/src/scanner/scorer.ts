@@ -1,9 +1,4 @@
-import type {
-  ScanFinding,
-  ScanResult,
-  ScriptMetrics,
-  ThreatLevel
-} from "../types/index.js";
+import type { ScanFinding, ScanResult, ScriptMetrics, ThreatLevel } from "../types/index.js";
 
 const SEVERITY_RANK: Record<ScanFinding["severity"], number> = {
   CRITICAL: 4,
@@ -23,10 +18,7 @@ export function deduplicateFindings(findings: ScanFinding[]): ScanFinding[] {
     // Normalize key so the exact same finding on `raw` vs `deobfuscated` (whose line numbers shift
     // after AST formatting) is deduplicated instead of double-counted!
     const indicatorSig = (f.indicators ?? []).join(",").replace(/'/g, '"').slice(0, 80);
-    const snippetSig = (f.snippet ?? "")
-      .replace(/'/g, '"')
-      .replace(/\s+/g, "")
-      .slice(0, 64);
+    const snippetSig = (f.snippet ?? "").replace(/'/g, '"').replace(/\s+/g, "").slice(0, 64);
     const identity = indicatorSig || snippetSig || String(f.location?.line ?? "file");
     const key = `${f.scriptUrl}::${f.ruleId}::${identity}`;
 
@@ -102,9 +94,7 @@ export function computeScanResult(params: {
   const deduped = deduplicateFindings(params.findings);
 
   const benignFrameworks = Array.from(
-    new Set(
-      Object.values(params.metrics).flatMap((m) => m.detectedFrameworks)
-    )
+    new Set(Object.values(params.metrics).flatMap((m) => m.detectedFrameworks))
   );
 
   // Extract unique external domains
@@ -142,8 +132,7 @@ export function computeScanResult(params: {
   const hasObfuscation =
     deduped.some(
       (f) =>
-        f.ruleId === "js-x-ray/obfuscated-code" &&
-        !(f.indicators ?? []).includes("trojan-source")
+        f.ruleId === "js-x-ray/obfuscated-code" && !(f.indicators ?? []).includes("trojan-source")
     ) ||
     ruleIds.has("triage-heavy-string-escapes") ||
     ruleIds.has("rule-obfuscator-self-defending") ||
@@ -179,14 +168,10 @@ export function computeScanResult(params: {
   // or high-confidence malicious SW probe fired. Reduces false positives on minified Workbox/Firebase bundles.
   let benignDampingApplied = false;
   const hasMaliciousSwProbe = deduped.some(
-    (f) =>
-      f.source === "sw-probe" &&
-      (f.severity === "CRITICAL" || f.severity === "HIGH")
+    (f) => f.source === "sw-probe" && (f.severity === "CRITICAL" || f.severity === "HIGH")
   );
   const hasMaliciousRule = deduped.some(
-    (f) =>
-      f.source === "rule" &&
-      (f.severity === "CRITICAL" || f.severity === "HIGH")
+    (f) => f.source === "rule" && (f.severity === "CRITICAL" || f.severity === "HIGH")
   );
 
   if (

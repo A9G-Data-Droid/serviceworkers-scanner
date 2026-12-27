@@ -215,3 +215,35 @@ button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(6, 9, 14, 0.78);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  padding: 20px;
+}
+
+.modal-card {
+  background: var(--panel);
+  border: 1px solid var(--critical);
+  border-radius: 8px;
+  max-width: 620px;
+  width: 100%;
+  padding: 18px 20px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+}
+
+.modal-list {
+  margin: 10px 0;
+  padding-left: 18px;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.modal-list li {
+  margin-bottom: 6px;
+}

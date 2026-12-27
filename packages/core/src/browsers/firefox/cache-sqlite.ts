@@ -40,13 +40,14 @@ export function decodeFirefoxStorageKey(val: unknown): string {
 }
 
 function normalizeCacheName(name: string): string {
-  return name.trim().replace(/^\{|\}$/g, "").toLowerCase();
+  return name
+    .trim()
+    .replace(/^\{|\}$/g, "")
+    .toLowerCase();
 }
 
 function detectStorageKeyColumn(db: DatabaseSync): "key" | "name" | null {
-  const cols = db
-    .prepare("PRAGMA table_info(storage)")
-    .all() as Array<{ name: string }>;
+  const cols = db.prepare("PRAGMA table_info(storage)").all() as Array<{ name: string }>;
   const names = new Set(cols.map((c) => c.name.toLowerCase()));
   if (names.has("key")) return "key";
   if (names.has("name")) return "name";
@@ -75,9 +76,9 @@ export function readFirefoxCachesSqlite(
 
     const tables = new Set(
       (
-        db
-          .prepare("SELECT name FROM sqlite_master WHERE type='table'")
-          .all() as Array<{ name: string }>
+        db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{
+          name: string;
+        }>
       ).map((r) => r.name)
     );
 
@@ -121,9 +122,7 @@ export function readFirefoxCachesSqlite(
     }
 
     const headerStmt = hasHeaders
-      ? db.prepare(
-          "SELECT name, value FROM response_headers WHERE entry_id = ?"
-        )
+      ? db.prepare("SELECT name, value FROM response_headers WHERE entry_id = ?")
       : null;
 
     const allDecoded: FirefoxCacheEntryRecord[] = [];
@@ -164,29 +163,21 @@ export function readFirefoxCachesSqlite(
     }
 
     const normalizedTargets = new Set(
-      (targetCacheNames ?? [])
-        .map((n) => normalizeCacheName(n))
-        .filter(Boolean)
+      (targetCacheNames ?? []).map((n) => normalizeCacheName(n)).filter(Boolean)
     );
 
     if (normalizedTargets.size > 0) {
       const matchedByName = allDecoded.filter(
-        (rec) =>
-          rec.cacheName &&
-          normalizedTargets.has(normalizeCacheName(rec.cacheName))
+        (rec) => rec.cacheName && normalizedTargets.has(normalizeCacheName(rec.cacheName))
       );
       if (matchedByName.length > 0) {
         entries.push(...matchedByName);
       } else if (fallbackScriptUrl) {
         // Fallback: if cacheName changed/rotated in WAL, match by script URL in namespace=1
-        const matchedByUrl = allDecoded.filter(
-          (rec) => rec.requestUrl === fallbackScriptUrl
-        );
+        const matchedByUrl = allDecoded.filter((rec) => rec.requestUrl === fallbackScriptUrl);
         if (matchedByUrl.length > 0) {
           const matchedCacheIds = new Set(matchedByUrl.map((r) => r.cacheId));
-          entries.push(
-            ...allDecoded.filter((r) => matchedCacheIds.has(r.cacheId))
-          );
+          entries.push(...allDecoded.filter((r) => matchedCacheIds.has(r.cacheId)));
         }
       }
     } else {
@@ -218,9 +209,7 @@ export function purgeFirefoxCachesSqlite(
   sqlitePath: string,
   cacheNames: string[]
 ): { deletedEntries: number; orphanedBodyIds: string[] } {
-  const targetNormalized = new Set(
-    cacheNames.map((n) => normalizeCacheName(n)).filter(Boolean)
-  );
+  const targetNormalized = new Set(cacheNames.map((n) => normalizeCacheName(n)).filter(Boolean));
   if (targetNormalized.size === 0) {
     return { deletedEntries: 0, orphanedBodyIds: [] };
   }
@@ -247,9 +236,7 @@ export function purgeFirefoxCachesSqlite(
     const idPlaceholders = cacheIds.map(() => "?").join(", ");
 
     const entryRows = db
-      .prepare(
-        `SELECT id, response_body_id FROM entries WHERE cache_id IN (${idPlaceholders})`
-      )
+      .prepare(`SELECT id, response_body_id FROM entries WHERE cache_id IN (${idPlaceholders})`)
       .all(...cacheIds) as Array<{ id: number; response_body_id: unknown }>;
 
     const entryIds = entryRows.map((r) => r.id);
@@ -261,41 +248,35 @@ export function purgeFirefoxCachesSqlite(
     try {
       const tables = new Set(
         (
-          db
-            .prepare("SELECT name FROM sqlite_master WHERE type='table'")
-            .all() as Array<{ name: string }>
+          db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{
+            name: string;
+          }>
         ).map((r) => r.name)
       );
 
       if (entryIds.length > 0) {
         const entryPlaceholders = entryIds.map(() => "?").join(", ");
         if (tables.has("response_headers")) {
-          db.prepare(
-            `DELETE FROM response_headers WHERE entry_id IN (${entryPlaceholders})`
-          ).run(...entryIds);
+          db.prepare(`DELETE FROM response_headers WHERE entry_id IN (${entryPlaceholders})`).run(
+            ...entryIds
+          );
         }
         if (tables.has("request_headers")) {
-          db.prepare(
-            `DELETE FROM request_headers WHERE entry_id IN (${entryPlaceholders})`
-          ).run(...entryIds);
+          db.prepare(`DELETE FROM request_headers WHERE entry_id IN (${entryPlaceholders})`).run(
+            ...entryIds
+          );
         }
         if (tables.has("response_url_list")) {
-          db.prepare(
-            `DELETE FROM response_url_list WHERE entry_id IN (${entryPlaceholders})`
-          ).run(...entryIds);
+          db.prepare(`DELETE FROM response_url_list WHERE entry_id IN (${entryPlaceholders})`).run(
+            ...entryIds
+          );
         }
       }
 
-      db.prepare(`DELETE FROM entries WHERE cache_id IN (${idPlaceholders})`).run(
-        ...cacheIds
-      );
-      db.prepare(`DELETE FROM storage WHERE cache_id IN (${idPlaceholders})`).run(
-        ...cacheIds
-      );
+      db.prepare(`DELETE FROM entries WHERE cache_id IN (${idPlaceholders})`).run(...cacheIds);
+      db.prepare(`DELETE FROM storage WHERE cache_id IN (${idPlaceholders})`).run(...cacheIds);
       if (tables.has("caches")) {
-        db.prepare(`DELETE FROM caches WHERE id IN (${idPlaceholders})`).run(
-          ...cacheIds
-        );
+        db.prepare(`DELETE FROM caches WHERE id IN (${idPlaceholders})`).run(...cacheIds);
       }
 
       db.exec("COMMIT");
@@ -304,14 +285,23 @@ export function purgeFirefoxCachesSqlite(
       throw err;
     }
 
-    // Check which body IDs are no longer referenced by any remaining entry
-    const orphanedBodyIds: string[] = [];
-    const checkStmt = db.prepare(
-      "SELECT COUNT(*) AS cnt FROM entries WHERE response_body_id = ?"
+    // Check which body IDs are no longer referenced by any remaining entry.
+    // Decode every remaining response_body_id (supports both TEXT and UTF-16LE BLOB columns).
+    const remainingRows = db.prepare("SELECT response_body_id FROM entries").all() as Array<{
+      response_body_id: unknown;
+    }>;
+    const remainingBodyIds = new Set(
+      remainingRows
+        .map((r) => normalizeCacheName(decodeFirefoxStorageKey(r.response_body_id)))
+        .filter(Boolean)
     );
+
+    const orphanedBodyIds: string[] = [];
+    const seenOrphans = new Set<string>();
     for (const bodyId of bodyIds) {
-      const row = checkStmt.get(bodyId) as { cnt: number };
-      if (!row || row.cnt === 0) {
+      const norm = normalizeCacheName(bodyId);
+      if (norm && !remainingBodyIds.has(norm) && !seenOrphans.has(norm)) {
+        seenOrphans.add(norm);
         orphanedBodyIds.push(bodyId);
       }
     }

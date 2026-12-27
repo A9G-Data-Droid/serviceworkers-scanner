@@ -171,7 +171,8 @@ export async function readBlockfileCacheDirectory(
 
   // IndexHeader is 368 bytes; followed by hash table of uint32 CacheAddr entries
   const INDEX_HEADER_SIZE = 368;
-  const tableLen = indexBuf.readUInt32LE(28) || Math.floor((indexBuf.length - INDEX_HEADER_SIZE) / 4);
+  const tableLen =
+    indexBuf.readUInt32LE(28) || Math.floor((indexBuf.length - INDEX_HEADER_SIZE) / 4);
   const visitedAddrs = new Set<number>();
 
   for (let i = 0; i < tableLen; i++) {

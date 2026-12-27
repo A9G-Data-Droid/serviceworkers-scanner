@@ -1,20 +1,21 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { Box, Text, useApp, useInput } from "ink";
 import {
-  ServiceWorkerAuditor,
-  THREAT_LEVEL_ORDER,
-  type AuditReport,
   type AuditedServiceWorker,
+  type AuditReport,
   type BlocklistRecord,
   type QuarantineEntry,
-  type ScanOptions
+  type ScanOptions,
+  ServiceWorkerAuditor,
+  THREAT_LEVEL_ORDER
 } from "@sw-auditor/core";
+import { Box, Text, useApp, useInput } from "ink";
+import type React from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AuditTable, type GroupMode } from "./components/AuditTable.js";
-import { InspectorPane } from "./components/InspectorPane.js";
 import { ConfirmModal } from "./components/ConfirmModal.js";
+import { InspectorPane } from "./components/InspectorPane.js";
 import { QuarantineView } from "./components/QuarantineView.js";
 
-type ThreatFilter = "ALL" | "HIGH+" | "MEDIUM+" | "CLEAN";
+type ThreatFilter = "ALL" | "HIGH+" | "MEDIUM+" | "UNEXTRACTED" | "CLEAN";
 type ModalState =
   | null
   | { mode: "delete-selected"; targets: AuditedServiceWorker[] }
@@ -33,10 +34,7 @@ export const App: React.FC<AppProps> = ({
   auditor: providedAuditor
 }) => {
   const { exit } = useApp();
-  const auditor = useMemo(
-    () => providedAuditor ?? new ServiceWorkerAuditor(),
-    [providedAuditor]
-  );
+  const auditor = useMemo(() => providedAuditor ?? new ServiceWorkerAuditor(), [providedAuditor]);
 
   const [report, setReport] = useState<AuditReport | null>(initialReport ?? null);
   const [loading, setLoading] = useState(!initialReport);
@@ -113,6 +111,9 @@ export const App: React.FC<AppProps> = ({
           w.scan.threatLevel === "HIGH" ||
           w.scan.threatLevel === "MEDIUM"
         );
+      }
+      if (threatFilter === "UNEXTRACTED") {
+        return w.scan.threatLevel === "UNEXTRACTED";
       }
       return w.scan.threatLevel === "CLEAN" || w.scan.threatLevel === "LOW";
     });
@@ -311,9 +312,18 @@ export const App: React.FC<AppProps> = ({
       setGroupMode((m) => (m === "threat" ? "browser" : "threat"));
     } else if (input === "f") {
       setThreatFilter((f) =>
-        f === "ALL" ? "HIGH+" : f === "HIGH+" ? "MEDIUM+" : f === "MEDIUM+" ? "CLEAN" : "ALL"
+        f === "ALL"
+          ? "HIGH+"
+          : f === "HIGH+"
+            ? "MEDIUM+"
+            : f === "MEDIUM+"
+              ? "UNEXTRACTED"
+              : f === "UNEXTRACTED"
+                ? "CLEAN"
+                : "ALL"
       );
       setCursorIndex(0);
+      setSelectedIds(new Set());
     } else if (input === "c" || key.return) {
       setShowCode((v) => !v);
     } else if (input === "v") {
@@ -362,7 +372,9 @@ export const App: React.FC<AppProps> = ({
         <Text bold color="cyan">
           SERVICE WORKER SECURITY AUDITOR (Zero-Browser-Trust Local TUI)
         </Text>
-        <Text dimColor>Filter: {threatFilter} | Group: {groupMode}</Text>
+        <Text dimColor>
+          Filter: {threatFilter} | Group: {groupMode}
+        </Text>
       </Box>
 
       {summary && (
@@ -374,6 +386,7 @@ export const App: React.FC<AppProps> = ({
           <Text color="redBright">HIGH: {summary.byThreatLevel.HIGH}</Text>
           <Text color="yellow">MEDIUM: {summary.byThreatLevel.MEDIUM}</Text>
           <Text color="cyan">LOW: {summary.byThreatLevel.LOW}</Text>
+          <Text color="magenta">UNEXTRACTED: {summary.byThreatLevel.UNEXTRACTED}</Text>
           <Text color="green">CLEAN: {summary.byThreatLevel.CLEAN}</Text>
           <Text color="magenta">Blocked Origins: {summary.blockedOriginsCount}</Text>
         </Box>
@@ -422,7 +435,8 @@ export const App: React.FC<AppProps> = ({
       </Box>
       <Box paddingX={1}>
         <Text dimColor>
-          Keys: ↑/↓ Move | Space Select | c Code/Findings | v Raw/Deobf | g Group | f Filter | d Delete | D Delete All | b Block Origin | q Quarantine | r Rescan | Esc Quit
+          Keys: ↑/↓ Move | Space Select | c Code/Findings | v Raw/Deobf | g Group | f Filter | d
+          Delete | D Delete All | b Block Origin | q Quarantine | r Rescan | Esc Quit
         </Text>
       </Box>
     </Box>

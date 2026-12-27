@@ -1,13 +1,9 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import crypto from "node:crypto";
-import type {
-  AuditedServiceWorker,
-  QuarantineEntry,
-  RunningProcessInfo
-} from "../types/index.js";
 import { getDefaultQuarantineDir } from "../platform/paths.js";
 import { checkProfileLock } from "../platform/process.js";
+import type { AuditedServiceWorker, QuarantineEntry, RunningProcessInfo } from "../types/index.js";
 
 async function pathExists(p: string): Promise<boolean> {
   try {
@@ -86,11 +82,7 @@ export async function createQuarantineBackup(
     files: backedUpFiles
   };
 
-  await fs.writeFile(
-    path.join(backupDir, "manifest.json"),
-    JSON.stringify(entry, null, 2),
-    "utf8"
-  );
+  await fs.writeFile(path.join(backupDir, "manifest.json"), JSON.stringify(entry, null, 2), "utf8");
 
   return entry;
 }
@@ -115,9 +107,7 @@ export async function backupSingleFileToQuarantine(
 /**
  * Lists all saved quarantine entries, sorted newest first.
  */
-export async function listQuarantineEntries(
-  baseDir?: string
-): Promise<QuarantineEntry[]> {
+export async function listQuarantineEntries(baseDir?: string): Promise<QuarantineEntry[]> {
   const root = getDefaultQuarantineDir(baseDir);
   if (!(await pathExists(root))) return [];
 
@@ -150,8 +140,15 @@ export async function restoreQuarantineEntry(
   error?: string;
   runningProcesses?: RunningProcessInfo[];
 }> {
-  const root = getDefaultQuarantineDir(options?.baseDir);
-  const manifestPath = path.join(root, quarantineId, "manifest.json");
+  if (!/^[A-Za-z0-9_-]+$/.test(quarantineId)) {
+    return { success: false, error: `Invalid quarantine ID "${quarantineId}".` };
+  }
+  const root = path.resolve(getDefaultQuarantineDir(options?.baseDir));
+  const entryDir = path.resolve(root, quarantineId);
+  if (!entryDir.startsWith(`${root}${path.sep}`)) {
+    return { success: false, error: `Invalid quarantine ID "${quarantineId}".` };
+  }
+  const manifestPath = path.join(entryDir, "manifest.json");
 
   let entry: QuarantineEntry;
   try {
@@ -162,11 +159,7 @@ export async function restoreQuarantineEntry(
   }
 
   if (!options?.force) {
-    const lock = await checkProfileLock(
-      entry.profileDir,
-      entry.browserId,
-      entry.engine
-    );
+    const lock = await checkProfileLock(entry.profileDir, entry.browserId, entry.engine);
     if (lock.locked) {
       return {
         success: false,

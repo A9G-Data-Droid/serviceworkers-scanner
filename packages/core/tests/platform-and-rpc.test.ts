@@ -1,7 +1,7 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -88,17 +88,24 @@ describe("Cross-Platform Registry & Process Detection (Linux & Windows)", () => 
     ).toBe(true);
     expect(
       roots.some(
-        (r) =>
-          r.browser.id === "zen" &&
-          r.userDataDir === "C:\\Users\\Alice\\AppData\\Roaming\\zen"
+        (r) => r.browser.id === "zen" && r.userDataDir === "C:\\Users\\Alice\\AppData\\Roaming\\zen"
       )
     ).toBe(true);
   });
 
   it("parses Windows PowerShell Win32_Process JSON and matches running browser executables", () => {
     const psOutput = JSON.stringify([
-      { ProcessId: 1200, Name: "chrome.exe", CommandLine: "\"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\" --profile-directory=Default" },
-      { ProcessId: 1300, Name: "firefox.exe", CommandLine: "\"C:\\Program Files\\Mozilla Firefox\\firefox.exe\"" },
+      {
+        ProcessId: 1200,
+        Name: "chrome.exe",
+        CommandLine:
+          '"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --profile-directory=Default'
+      },
+      {
+        ProcessId: 1300,
+        Name: "firefox.exe",
+        CommandLine: '"C:\\Program Files\\Mozilla Firefox\\firefox.exe"'
+      },
       { ProcessId: 1400, Name: "explorer.exe", CommandLine: "C:\\Windows\\explorer.exe" }
     ]);
 
@@ -154,10 +161,12 @@ describe("Stdio JSON-RPC Sidecar Integration", () => {
     let seq = 1;
     const callRpc = (method: string, params: Record<string, unknown> = {}) => {
       const id = seq++;
-      return new Promise<{ id: number; result?: unknown; error?: { message: string } }>((resolve) => {
-        pending.set(id, resolve as (val: unknown) => void);
-        child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
-      });
+      return new Promise<{ id: number; result?: unknown; error?: { message: string } }>(
+        (resolve) => {
+          pending.set(id, resolve as (val: unknown) => void);
+          child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+        }
+      );
     };
 
     try {

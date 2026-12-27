@@ -207,11 +207,13 @@ fn resolve_sidecar_script(resource_dir: Option<&Path>) -> (Result<PathBuf, Strin
         candidates.push(p);
     }
 
-    // 1. Tauri bundled resource directory (if packaged)
+    // 1. Tauri bundled resource directory (when packaged)
     if let Some(res) = resource_dir {
-        let p = res.join("sidecar/stdio-server.js");
-        searched.push(format!("resource_dir: {}", p.display()));
-        candidates.push(p);
+        for rel in ["sidecar/dist/rpc/stdio-server.js", "sidecar/stdio-server.js"] {
+            let p = res.join(rel);
+            searched.push(format!("resource_dir: {}", p.display()));
+            candidates.push(p);
+        }
     }
 
     // 2. Current working directory / relative workspace paths
@@ -263,11 +265,20 @@ fn spawn_sidecar(resource_dir: Option<&Path>) -> Result<SidecarProcess, String> 
     let (script_res, _) = resolve_sidecar_script(resource_dir);
     let script = script_res?;
 
-    let mut child = Command::new(&node_bin)
-        .arg(&script)
+    let mut cmd = Command::new(&node_bin);
+    cmd.arg(&script)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    if let Some(res) = resource_dir {
+        let bundled_wasm = res.join("sidecar/wasm/sw_scanner_wasm.wasm");
+        if bundled_wasm.is_file() {
+            cmd.env("SW_AUDITOR_WASM_PATH", bundled_wasm);
+        }
+    }
+
+    let mut child = cmd
         .spawn()
         .map_err(|e| {
             format!(

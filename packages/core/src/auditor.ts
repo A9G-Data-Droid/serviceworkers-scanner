@@ -1,8 +1,21 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { normalizeOriginForBlocklist, readBlocklist } from "./blocking/blocklist-store.js";
+import { Tier1ReinstallBlocker } from "./blocking/tier1-blocker.js";
+import { ChromiumAdapter } from "./browsers/chromium/chromium-adapter.js";
+import { FirefoxAdapter } from "./browsers/firefox/firefox-adapter.js";
+import {
+  getDefaultPlatformEnv,
+  type PlatformEnv,
+  resolveBrowserRoots
+} from "./platform/browser-registry.js";
+import { listQuarantineEntries, restoreQuarantineEntry } from "./remediation/quarantine.js";
+import { removeServiceWorker, removeServiceWorkers } from "./remediation/remover.js";
+import { computeRegistrationCacheKey, ScanResultCache } from "./scanner/scan-cache.js";
+import { type ParallelScanItem, scanRegistrationsInParallel } from "./scanner/worker-pool.js";
 import type {
-  AuditReport,
   AuditedServiceWorker,
+  AuditReport,
   BlocklistRecord,
   BlockOperationResult,
   BrowserEngine,
@@ -14,34 +27,6 @@ import type {
   ThreatLevel
 } from "./types/index.js";
 import { THREAT_LEVEL_ORDER } from "./types/index.js";
-import {
-  getDefaultPlatformEnv,
-  resolveBrowserRoots,
-  type PlatformEnv
-} from "./platform/browser-registry.js";
-import { ChromiumAdapter } from "./browsers/chromium/chromium-adapter.js";
-import { FirefoxAdapter } from "./browsers/firefox/firefox-adapter.js";
-import {
-  scanRegistrationsInParallel,
-  type ParallelScanItem
-} from "./scanner/worker-pool.js";
-import {
-  ScanResultCache,
-  computeRegistrationCacheKey
-} from "./scanner/scan-cache.js";
-import {
-  normalizeOriginForBlocklist,
-  readBlocklist
-} from "./blocking/blocklist-store.js";
-import { Tier1ReinstallBlocker } from "./blocking/tier1-blocker.js";
-import {
-  removeServiceWorker,
-  removeServiceWorkers
-} from "./remediation/remover.js";
-import {
-  listQuarantineEntries,
-  restoreQuarantineEntry
-} from "./remediation/quarantine.js";
 
 async function pathExists(p: string): Promise<boolean> {
   try {
@@ -113,8 +98,7 @@ export class ServiceWorkerAuditor {
         ? await scanRegistrationsInParallel(
             misses.map((m) => m.reg),
             {
-              enableDeobfuscation,
-              deobfuscationTimeoutMs: options.deobfuscationTimeoutMs ?? 5000
+              enableDeobfuscation
             }
           )
         : [];
@@ -128,11 +112,13 @@ export class ServiceWorkerAuditor {
       const scanned = newlyScanned[j];
       if (scanned) {
         ordered[m.index] = scanned;
-        this.scanCache.set(m.cacheKey, scanned.registration, scanned.scan);
+        if (useCache) {
+          this.scanCache.set(m.cacheKey, scanned.registration, scanned.scan);
+        }
       }
     }
 
-    if (misses.length > 0) {
+    if (useCache && misses.length > 0) {
       await this.scanCache.flush(options.scanCachePath);
     }
 
@@ -155,13 +141,10 @@ export class ServiceWorkerAuditor {
   }): AuditReport {
     const workers = [...params.workers].sort((a, b) => {
       const tlDiff =
-        THREAT_LEVEL_ORDER[a.scan.threatLevel] -
-        THREAT_LEVEL_ORDER[b.scan.threatLevel];
+        THREAT_LEVEL_ORDER[a.scan.threatLevel] - THREAT_LEVEL_ORDER[b.scan.threatLevel];
       if (tlDiff !== 0) return tlDiff;
       if (b.scan.score !== a.scan.score) return b.scan.score - a.scan.score;
-      const bDiff = a.registration.browserName.localeCompare(
-        b.registration.browserName
-      );
+      const bDiff = a.registration.browserName.localeCompare(b.registration.browserName);
       if (bDiff !== 0) return bDiff;
       return a.registration.origin.localeCompare(b.registration.origin);
     });
@@ -178,8 +161,7 @@ export class ServiceWorkerAuditor {
 
     for (const w of workers) {
       byThreatLevel[w.scan.threatLevel]++;
-      byBrowser[w.registration.browserName] =
-        (byBrowser[w.registration.browserName] ?? 0) + 1;
+      byBrowser[w.registration.browserName] = (byBrowser[w.registration.browserName] ?? 0) + 1;
     }
 
     return {
@@ -303,17 +285,16 @@ export class ServiceWorkerAuditor {
     }
 
     // 2. Content-hash cached parallel scan: skip scripts whose SHA-256 hasn't changed
-    const { items: scannedItems, cacheHits, cacheMisses } = await this.scanWithCache(
-      allRegistrations,
-      options
-    );
+    const {
+      items: scannedItems,
+      cacheHits,
+      cacheMisses
+    } = await this.scanWithCache(allRegistrations, options);
 
     const workers: AuditedServiceWorker[] = scannedItems.map(({ registration, scan }) => ({
       registration,
       scan,
-      isBlockedTier1: blockedOrigins.has(
-        normalizeOriginForBlocklist(registration.origin)
-      )
+      isBlockedTier1: blockedOrigins.has(normalizeOriginForBlocklist(registration.origin))
     }));
 
     return this.buildReport({
@@ -351,9 +332,7 @@ export class ServiceWorkerAuditor {
     if (targetProfiles.length === 0) {
       const updatedWorkers = previousReport.workers.map((w) => ({
         ...w,
-        isBlockedTier1: blockedOrigins.has(
-          normalizeOriginForBlocklist(w.registration.origin)
-        )
+        isBlockedTier1: blockedOrigins.has(normalizeOriginForBlocklist(w.registration.origin))
       }));
       return this.buildReport({
         platform: previousReport.platform,
@@ -402,29 +381,24 @@ export class ServiceWorkerAuditor {
       refreshedRegs.push(...item.registrations);
     }
 
-    const { items: scannedItems, cacheHits, cacheMisses } = await this.scanWithCache(
-      refreshedRegs,
-      options
-    );
+    const {
+      items: scannedItems,
+      cacheHits,
+      cacheMisses
+    } = await this.scanWithCache(refreshedRegs, options);
 
     const keptWorkers = previousReport.workers
       .filter((w) => !affectedSet.has(w.registration.profileDir))
       .map((w) => ({
         ...w,
-        isBlockedTier1: blockedOrigins.has(
-          normalizeOriginForBlocklist(w.registration.origin)
-        )
+        isBlockedTier1: blockedOrigins.has(normalizeOriginForBlocklist(w.registration.origin))
       }));
 
-    const refreshedWorkers: AuditedServiceWorker[] = scannedItems.map(
-      ({ registration, scan }) => ({
-        registration,
-        scan,
-        isBlockedTier1: blockedOrigins.has(
-          normalizeOriginForBlocklist(registration.origin)
-        )
-      })
-    );
+    const refreshedWorkers: AuditedServiceWorker[] = scannedItems.map(({ registration, scan }) => ({
+      registration,
+      scan,
+      isBlockedTier1: blockedOrigins.has(normalizeOriginForBlocklist(registration.origin))
+    }));
 
     return this.buildReport({
       platform: previousReport.platform,
@@ -475,9 +449,7 @@ export class ServiceWorkerAuditor {
     return this.blocker.unblock(origin, profiles, options);
   }
 
-  async listBlocked(options?: {
-    blocklistPath?: string;
-  }): Promise<BlocklistRecord[]> {
+  async listBlocked(options?: { blocklistPath?: string }): Promise<BlocklistRecord[]> {
     return this.blocker.listBlocked(options);
   }
 
@@ -485,10 +457,7 @@ export class ServiceWorkerAuditor {
     return listQuarantineEntries(baseDir);
   }
 
-  async restoreQuarantine(
-    quarantineId: string,
-    options?: { baseDir?: string; force?: boolean }
-  ) {
+  async restoreQuarantine(quarantineId: string, options?: { baseDir?: string; force?: boolean }) {
     return restoreQuarantineEntry(quarantineId, options);
   }
 }

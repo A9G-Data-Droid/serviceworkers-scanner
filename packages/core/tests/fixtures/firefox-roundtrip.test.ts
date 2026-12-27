@@ -1,18 +1,18 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import zlib from "node:zlib";
 import { DatabaseSync } from "node:sqlite";
+import zlib from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  ServiceWorkerAuditor,
   computeMorgueBucket,
   crc32c,
   decompressSnappyFramed,
-  encodeSnappyFramed,
   maskSnappyCrc32c,
-  originToGeckoStorageDirName
+  originToGeckoStorageDirName,
+  ServiceWorkerAuditor
 } from "../../src/index.js";
+import { encodeSnappyFramed } from "./snappy-fixture-helper.js";
 
 const tempDirs: string[] = [];
 
@@ -69,9 +69,13 @@ async function writeFirefoxOriginCache(params: {
   db.prepare(
     "INSERT INTO entries (id, cache_id, request_url_no_query, request_url_query, response_body_id) VALUES (1, 1, ?, '', ?)"
   ).run(params.scriptUrl, params.bodyUuid);
-  db.prepare("INSERT INTO response_headers (entry_id, name, value) VALUES (1, 'Content-Type', 'application/javascript')").run();
+  db.prepare(
+    "INSERT INTO response_headers (entry_id, name, value) VALUES (1, 'Content-Type', 'application/javascript')"
+  ).run();
   if (params.gzip) {
-    db.prepare("INSERT INTO response_headers (entry_id, name, value) VALUES (1, 'Content-Encoding', 'gzip')").run();
+    db.prepare(
+      "INSERT INTO response_headers (entry_id, name, value) VALUES (1, 'Content-Encoding', 'gzip')"
+    ).run();
   }
   db.close();
 
@@ -123,7 +127,7 @@ async function createFirefoxFixture() {
 
   await fs.writeFile(
     path.join(profileDir, "serviceworker.txt"),
-    [
+    `${[
       "11",
       "",
       "https://safe-pwa.example/",
@@ -141,7 +145,7 @@ async function createFirefoxFixture() {
       "0",
       "1700000000000000",
       "#"
-    ].join("\n") + "\n"
+    ].join("\n")}\n`
   );
 
   const safeMorgueFile = await writeFirefoxOriginCache({
@@ -190,14 +194,18 @@ describe("Gecko / Firefox Binary Fixture Round-Trip", () => {
 
     // 1. Scan & extract
     const report = await auditor.runAudit({
-      customProfileDirs: [{ path: fixture.userDataDir, engine: "gecko", browserName: "Firefox Test" }],
+      customProfileDirs: [
+        { path: fixture.userDataDir, engine: "gecko", browserName: "Firefox Test" }
+      ],
       blocklistPath: fixture.blocklistPath
     });
 
     expect(report.profilesDiscovered).toHaveLength(1);
     expect(report.workers).toHaveLength(2);
 
-    const skimmer = report.workers.find((w) => w.registration.origin === "https://skimmer.example")!;
+    const skimmer = report.workers.find(
+      (w) => w.registration.origin === "https://skimmer.example"
+    )!;
     const safe = report.workers.find((w) => w.registration.origin === "https://safe-pwa.example")!;
 
     expect(skimmer).toBeDefined();
@@ -227,7 +235,9 @@ describe("Gecko / Firefox Binary Fixture Round-Trip", () => {
 
     // Verify safe worker remains in serviceworker.txt
     const afterRemove = await auditor.runAudit({
-      customProfileDirs: [{ path: fixture.userDataDir, engine: "gecko", browserName: "Firefox Test" }],
+      customProfileDirs: [
+        { path: fixture.userDataDir, engine: "gecko", browserName: "Firefox Test" }
+      ],
       blocklistPath: fixture.blocklistPath
     });
     expect(afterRemove.workers).toHaveLength(1);
@@ -268,7 +278,9 @@ describe("Gecko / Firefox Binary Fixture Round-Trip", () => {
     expect(restored.success).toBe(true);
 
     const afterRestore = await auditor.runAudit({
-      customProfileDirs: [{ path: fixture.userDataDir, engine: "gecko", browserName: "Firefox Test" }],
+      customProfileDirs: [
+        { path: fixture.userDataDir, engine: "gecko", browserName: "Firefox Test" }
+      ],
       blocklistPath: fixture.blocklistPath
     });
     expect(afterRestore.workers).toHaveLength(2);
@@ -282,7 +294,7 @@ describe("Gecko / Firefox Binary Fixture Round-Trip", () => {
     // Start with standard RFC framed stream, then replace chunk checksum with Mozilla's un-inverted CRC-32C
     const framed = Buffer.from(encodeSnappyFramed(js));
     // Standard RFC checksum starts at offset 14 (10-byte identifier + 4-byte chunk header)
-    const mozillaUninvertedCrc = (~crc32c(js)) >>> 0;
+    const mozillaUninvertedCrc = ~crc32c(js) >>> 0;
     framed.writeUInt32LE(maskSnappyCrc32c(mozillaUninvertedCrc), 14);
 
     const out = decompressSnappyFramed(framed);

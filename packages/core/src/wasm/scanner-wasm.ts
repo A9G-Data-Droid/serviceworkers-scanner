@@ -87,7 +87,10 @@ function resolveWasmBinaryPath(): string {
     // Compiled layout: packages/core/dist/wasm/scanner-wasm.js -> packages/core/wasm/sw_scanner_wasm.wasm
     path.resolve(selfDir, "../../wasm/sw_scanner_wasm.wasm"),
     // Source/Vitest layout: packages/core/src/wasm/scanner-wasm.ts -> packages/core/wasm/sw_scanner_wasm.wasm
-    path.resolve(selfDir, "../../../scanner-wasm/target/wasm32-unknown-unknown/release/sw_scanner_wasm.wasm")
+    path.resolve(
+      selfDir,
+      "../../../scanner-wasm/target/wasm32-unknown-unknown/release/sw_scanner_wasm.wasm"
+    )
   ];
 
   for (const c of candidates) {

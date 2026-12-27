@@ -1,20 +1,16 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { checkProfileLock } from "../platform/process.js";
+import { backupSingleFileToQuarantine } from "../remediation/quarantine.js";
 import type {
   BlocklistRecord,
   BlockOperationResult,
   DiscoveredProfile,
   ReinstallBlocker
 } from "../types/index.js";
-import { checkProfileLock } from "../platform/process.js";
-import { backupSingleFileToQuarantine } from "../remediation/quarantine.js";
-import {
-  normalizeOriginForBlocklist,
-  readBlocklist,
-  writeBlocklist
-} from "./blocklist-store.js";
+import { normalizeOriginForBlocklist, readBlocklist, writeBlocklist } from "./blocklist-store.js";
 
 /**
  * Formats an origin into Chromium's `content_settings.exceptions.cookies` key format:
@@ -22,8 +18,27 @@ import {
  */
 export function formatChromiumCookieExceptionKey(originOrUrl: string): string {
   const u = new URL(originOrUrl);
+  if (u.protocol !== "http:" && u.protocol !== "https:") {
+    throw new Error(
+      `Tier-1 origin blocking only supports http(s) origins (received "${originOrUrl}").`
+    );
+  }
   const port = u.port || (u.protocol === "https:" ? "443" : "80");
   return `${u.protocol}//${u.hostname}:${port},*`;
+}
+
+function assertBlockableWebOrigin(originOrUrl: string): void {
+  let u: URL;
+  try {
+    u = new URL(originOrUrl);
+  } catch {
+    throw new Error(`Invalid origin for Tier-1 blocking: "${originOrUrl}"`);
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") {
+    throw new Error(
+      `Tier-1 origin blocking only supports http(s) origins (received "${originOrUrl}").`
+    );
+  }
 }
 
 /**
@@ -33,6 +48,15 @@ export function currentWebkitMicrosecondsString(): string {
   const WEBKIT_EPOCH_DIFF_US = 11644473600000000n;
   const nowUs = BigInt(Date.now()) * 1000n + WEBKIT_EPOCH_DIFF_US;
   return nowUs.toString();
+}
+
+async function fileExists(p: string): Promise<boolean> {
+  try {
+    await fs.access(p);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function applyChromiumTier1Block(
@@ -45,9 +69,13 @@ async function applyChromiumTier1Block(
   let prefs: Record<string, unknown> = {};
   let backupPath: string | undefined;
 
-  try {
-    const raw = await fs.readFile(prefsPath, "utf8");
-    prefs = JSON.parse(raw) as Record<string, unknown>;
+  const exists = await fileExists(prefsPath);
+  if (!exists) {
+    if (mode === "unblock") {
+      return {};
+    }
+  } else {
+    // Always back up the existing Preferences file BEFORE parsing or writing
     if (mode === "block") {
       backupPath = await backupSingleFileToQuarantine(
         prefsPath,
@@ -55,22 +83,39 @@ async function applyChromiumTier1Block(
         quarantineBaseDir
       );
     }
-  } catch {
-    if (mode === "unblock") {
-      return {};
+    const raw = await fs.readFile(prefsPath, "utf8");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (err) {
+      throw new Error(
+        `Refusing to overwrite corrupted Chromium Preferences (${prefsPath}): ${(err as Error).message}`
+      );
     }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error(
+        `Refusing to overwrite unexpected Chromium Preferences structure (${prefsPath}).`
+      );
+    }
+    prefs = parsed as Record<string, unknown>;
   }
 
-  const profileObj = (prefs.profile ??= {}) as Record<string, unknown>;
-  const contentSettings = (profileObj.content_settings ??= {}) as Record<
-    string,
-    unknown
-  >;
-  const exceptions = (contentSettings.exceptions ??= {}) as Record<
-    string,
-    unknown
-  >;
-  const cookies = (exceptions.cookies ??= {}) as Record<string, unknown>;
+  if (!prefs.profile || typeof prefs.profile !== "object") {
+    prefs.profile = {};
+  }
+  const profileObj = prefs.profile as Record<string, unknown>;
+  if (!profileObj.content_settings || typeof profileObj.content_settings !== "object") {
+    profileObj.content_settings = {};
+  }
+  const contentSettings = profileObj.content_settings as Record<string, unknown>;
+  if (!contentSettings.exceptions || typeof contentSettings.exceptions !== "object") {
+    contentSettings.exceptions = {};
+  }
+  const exceptions = contentSettings.exceptions as Record<string, unknown>;
+  if (!exceptions.cookies || typeof exceptions.cookies !== "object") {
+    exceptions.cookies = {};
+  }
+  const cookies = exceptions.cookies as Record<string, unknown>;
 
   const exceptionKey = formatChromiumCookieExceptionKey(origin);
   if (mode === "block") {
@@ -104,12 +149,12 @@ async function applyFirefoxTier1Block(
   const permsPath = path.join(profileDir, "permissions.sqlite");
   let backupPath: string | undefined;
 
+  if (mode === "unblock" && !(await fileExists(permsPath))) {
+    return {};
+  }
+
   if (mode === "block") {
-    backupPath = await backupSingleFileToQuarantine(
-      permsPath,
-      "firefox-perms",
-      quarantineBaseDir
-    );
+    backupPath = await backupSingleFileToQuarantine(permsPath, "firefox-perms", quarantineBaseDir);
   }
 
   const normalizedOrigin = normalizeOriginForBlocklist(origin);
@@ -130,9 +175,9 @@ async function applyFirefoxTier1Block(
 
     if (mode === "block") {
       // Remove any prior cookie permission for this origin so we avoid duplicates
-      db.prepare(
-        "DELETE FROM moz_perms WHERE origin = ? AND type = 'cookie'"
-      ).run(normalizedOrigin);
+      db.prepare("DELETE FROM moz_perms WHERE origin = ? AND type = 'cookie'").run(
+        normalizedOrigin
+      );
 
       db.prepare(
         `INSERT INTO moz_perms (origin, type, permission, expireType, expireTime, modificationTime)
@@ -169,6 +214,7 @@ export class Tier1ReinstallBlocker implements ReinstallBlocker {
       quarantineBaseDir?: string;
     }
   ): Promise<BlockOperationResult[]> {
+    assertBlockableWebOrigin(origin);
     const normalizedOrigin = normalizeOriginForBlocklist(origin);
     const results: BlockOperationResult[] = [];
     const existingRecords = await readBlocklist(options?.blocklistPath);
@@ -188,11 +234,7 @@ export class Tier1ReinstallBlocker implements ReinstallBlocker {
 
     for (const profile of profiles) {
       if (!options?.force) {
-        const lock = await checkProfileLock(
-          profile.profileDir,
-          profile.browserId,
-          profile.engine
-        );
+        const lock = await checkProfileLock(profile.profileDir, profile.browserId, profile.engine);
         if (lock.locked) {
           results.push({
             origin: normalizedOrigin,
@@ -275,11 +317,7 @@ export class Tier1ReinstallBlocker implements ReinstallBlocker {
 
     for (const profile of profiles) {
       if (!options?.force) {
-        const lock = await checkProfileLock(
-          profile.profileDir,
-          profile.browserId,
-          profile.engine
-        );
+        const lock = await checkProfileLock(profile.profileDir, profile.browserId, profile.engine);
         if (lock.locked) {
           results.push({
             origin: normalizedOrigin,
@@ -332,9 +370,7 @@ export class Tier1ReinstallBlocker implements ReinstallBlocker {
     return results;
   }
 
-  async listBlocked(options?: {
-    blocklistPath?: string;
-  }): Promise<BlocklistRecord[]> {
+  async listBlocked(options?: { blocklistPath?: string }): Promise<BlocklistRecord[]> {
     return readBlocklist(options?.blocklistPath);
   }
 }

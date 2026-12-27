@@ -1,11 +1,6 @@
 #!/usr/bin/env node
-import React from "react";
+import { type BrowserEngine, type ScanOptions, ServiceWorkerAuditor } from "@sw-auditor/core";
 import { render } from "ink";
-import {
-  ServiceWorkerAuditor,
-  type BrowserEngine,
-  type ScanOptions
-} from "@sw-auditor/core";
 import { App } from "./App.js";
 
 interface ParsedCliArgs {
@@ -88,7 +83,8 @@ Options:
   --profile-dir <path>  Scan a custom/portable browser profile directory (repeatable)
   --block               Apply Tier-1 re-install blocking when using --remove-all
   --clear-cache         Also clear origin CacheStorage on Chromium removal
-  --no-deobfuscate      Skip Stage 2 webcrack AST deobfuscation
+  --no-deobfuscate      Skip Stage 2 Rust OXC WASM AST deobfuscation
+  --no-cache            Skip SHA-256 scan cache and force fresh analysis
   --force               Bypass running-browser lock check (use with caution)
   -h, --help            Show this help message
 `);
@@ -133,9 +129,7 @@ async function main(): Promise<void> {
       console.log("No Tier-1 blocked origins found.");
     } else {
       for (const r of records) {
-        console.log(
-          `${r.origin} | profiles=${r.appliedProfiles.length} | ${r.reason ?? ""}`
-        );
+        console.log(`${r.origin} | profiles=${r.appliedProfiles.length} | ${r.reason ?? ""}`);
       }
     }
     return;

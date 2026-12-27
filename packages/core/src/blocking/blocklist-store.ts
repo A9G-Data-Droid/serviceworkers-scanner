@@ -1,8 +1,8 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import crypto from "node:crypto";
-import type { BlocklistRecord } from "../types/index.js";
 import { getDefaultBlocklistPath } from "../platform/paths.js";
+import type { BlocklistRecord } from "../types/index.js";
 
 interface BlocklistFileSchema {
   version: 1;
@@ -10,9 +10,7 @@ interface BlocklistFileSchema {
   records: BlocklistRecord[];
 }
 
-export async function readBlocklist(
-  blocklistPath?: string
-): Promise<BlocklistRecord[]> {
+export async function readBlocklist(blocklistPath?: string): Promise<BlocklistRecord[]> {
   const target = getDefaultBlocklistPath(blocklistPath);
   try {
     const raw = await fs.readFile(target, "utf8");
@@ -40,10 +38,7 @@ export async function writeBlocklist(
     records
   };
 
-  const tmp = path.join(
-    dir,
-    `.blocklist.json.tmp.${crypto.randomBytes(6).toString("hex")}`
-  );
+  const tmp = path.join(dir, `.blocklist.json.tmp.${crypto.randomBytes(6).toString("hex")}`);
   await fs.writeFile(tmp, JSON.stringify(payload, null, 2), "utf8");
   await fs.rename(tmp, target);
 }

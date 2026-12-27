@@ -2,13 +2,13 @@
 import readline from "node:readline";
 import { ServiceWorkerAuditor } from "../auditor.js";
 import { detectRunningBrowserProcesses } from "../platform/process.js";
-import { getWasmSecurityInfo } from "../wasm/scanner-wasm.js";
 import type {
   AuditReport,
   DiscoveredProfile,
   RemovalOptions,
   ScanOptions
 } from "../types/index.js";
+import { getWasmSecurityInfo } from "../wasm/scanner-wasm.js";
 
 export interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -74,9 +74,7 @@ export class StdioRpcDispatcher {
         }
 
         case "worker.remove": {
-          const workerIds = Array.isArray(params.workerIds)
-            ? (params.workerIds as string[])
-            : [];
+          const workerIds = Array.isArray(params.workerIds) ? (params.workerIds as string[]) : [];
           if (!this.lastReport) {
             throw new Error("No scan report in session. Run audit.scan first.");
           }
@@ -88,13 +86,9 @@ export class StdioRpcDispatcher {
             clearCacheStorage: Boolean(params.clearCacheStorage),
             force: Boolean(params.force),
             quarantineBaseDir:
-              typeof params.quarantineBaseDir === "string"
-                ? params.quarantineBaseDir
-                : undefined,
+              typeof params.quarantineBaseDir === "string" ? params.quarantineBaseDir : undefined,
             blocklistPath:
-              typeof params.blocklistPath === "string"
-                ? params.blocklistPath
-                : undefined
+              typeof params.blocklistPath === "string" ? params.blocklistPath : undefined
           };
           const results = await this.auditor.removeWorkers(
             targets,
@@ -113,13 +107,9 @@ export class StdioRpcDispatcher {
             clearCacheStorage: Boolean(params.clearCacheStorage),
             force: Boolean(params.force),
             quarantineBaseDir:
-              typeof params.quarantineBaseDir === "string"
-                ? params.quarantineBaseDir
-                : undefined,
+              typeof params.quarantineBaseDir === "string" ? params.quarantineBaseDir : undefined,
             blocklistPath:
-              typeof params.blocklistPath === "string"
-                ? params.blocklistPath
-                : undefined
+              typeof params.blocklistPath === "string" ? params.blocklistPath : undefined
           };
           const results = await this.auditor.removeWorkers(
             this.lastReport.workers,
@@ -139,13 +129,9 @@ export class StdioRpcDispatcher {
             reason: typeof params.reason === "string" ? params.reason : undefined,
             force: Boolean(params.force),
             blocklistPath:
-              typeof params.blocklistPath === "string"
-                ? params.blocklistPath
-                : undefined,
+              typeof params.blocklistPath === "string" ? params.blocklistPath : undefined,
             quarantineBaseDir:
-              typeof params.quarantineBaseDir === "string"
-                ? params.quarantineBaseDir
-                : undefined
+              typeof params.quarantineBaseDir === "string" ? params.quarantineBaseDir : undefined
           });
           return { jsonrpc: "2.0", id, result: results };
         }
@@ -159,9 +145,7 @@ export class StdioRpcDispatcher {
           const results = await this.auditor.unblockOrigin(origin, profiles, {
             force: Boolean(params.force),
             blocklistPath:
-              typeof params.blocklistPath === "string"
-                ? params.blocklistPath
-                : undefined
+              typeof params.blocklistPath === "string" ? params.blocklistPath : undefined
           });
           return { jsonrpc: "2.0", id, result: results };
         }
@@ -169,18 +153,14 @@ export class StdioRpcDispatcher {
         case "blocker.list": {
           const list = await this.auditor.listBlocked({
             blocklistPath:
-              typeof params.blocklistPath === "string"
-                ? params.blocklistPath
-                : undefined
+              typeof params.blocklistPath === "string" ? params.blocklistPath : undefined
           });
           return { jsonrpc: "2.0", id, result: list };
         }
 
         case "quarantine.list": {
           const list = await this.auditor.listQuarantine(
-            typeof params.quarantineBaseDir === "string"
-              ? params.quarantineBaseDir
-              : undefined
+            typeof params.quarantineBaseDir === "string" ? params.quarantineBaseDir : undefined
           );
           return { jsonrpc: "2.0", id, result: list };
         }
@@ -190,9 +170,7 @@ export class StdioRpcDispatcher {
           if (!quarantineId) throw new Error("quarantineId is required");
           const res = await this.auditor.restoreQuarantine(quarantineId, {
             baseDir:
-              typeof params.quarantineBaseDir === "string"
-                ? params.quarantineBaseDir
-                : undefined,
+              typeof params.quarantineBaseDir === "string" ? params.quarantineBaseDir : undefined,
             force: Boolean(params.force)
           });
           return { jsonrpc: "2.0", id, result: res };
@@ -228,12 +206,8 @@ export class StdioRpcDispatcher {
     }
   }
 
-  private async resolveTargetProfiles(
-    profileDirs?: string[]
-  ): Promise<DiscoveredProfile[]> {
-    const known =
-      this.lastReport?.profilesDiscovered ??
-      (await this.auditor.discoverAllProfiles());
+  private async resolveTargetProfiles(profileDirs?: string[]): Promise<DiscoveredProfile[]> {
+    const known = this.lastReport?.profilesDiscovered ?? (await this.auditor.discoverAllProfiles());
     if (!profileDirs || profileDirs.length === 0) {
       return known;
     }
@@ -249,10 +223,13 @@ export function startStdioRpcServer(): void {
     crlfDelay: Infinity
   });
 
+  // Process JSON-RPC requests sequentially so stateful mutations and scans never race
+  let queue: Promise<void> = Promise.resolve();
+
   rl.on("line", (line) => {
     const trimmed = line.trim();
     if (!trimmed) return;
-    void (async () => {
+    queue = queue.then(async () => {
       let req: JsonRpcRequest;
       try {
         req = JSON.parse(trimmed) as JsonRpcRequest;
@@ -270,7 +247,7 @@ export function startStdioRpcServer(): void {
       }
       const res = await dispatcher.handleRequest(req);
       process.stdout.write(`${JSON.stringify(res)}\n`);
-    })();
+    });
   });
 }
 

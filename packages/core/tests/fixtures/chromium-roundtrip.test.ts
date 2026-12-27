@@ -2,18 +2,18 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { afterEach, describe, expect, it } from "vitest";
 import { ClassicLevel } from "classic-level";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   BLOCKFILE_DATA_MAGIC,
   BLOCKFILE_INDEX_MAGIC,
-  ServiceWorkerAuditor,
   computeSimpleCacheEntryHash,
   encodeRegistrationData,
   encodeResourceRecord,
   encodeSimpleCacheFile,
   formatChromiumCookieExceptionKey,
-  readBlockfileCacheDirectory
+  readBlockfileCacheDirectory,
+  ServiceWorkerAuditor
 } from "../../src/index.js";
 
 const tempDirs: string[] = [];
@@ -210,7 +210,9 @@ describe("Chromium Binary Fixture Round-Trip", () => {
 
     // 1. Audit discovery + extraction + scanning
     const report = await auditor.runAudit({
-      customProfileDirs: [{ path: fixture.userDataDir, engine: "chromium", browserName: "Chrome Test" }],
+      customProfileDirs: [
+        { path: fixture.userDataDir, engine: "chromium", browserName: "Chrome Test" }
+      ],
       blocklistPath: fixture.blocklistPath
     });
 
@@ -246,7 +248,9 @@ describe("Chromium Binary Fixture Round-Trip", () => {
 
     // Verify sibling worker (good.example) is completely untouched
     const afterSurgical = await auditor.runAudit({
-      customProfileDirs: [{ path: fixture.userDataDir, engine: "chromium", browserName: "Chrome Test" }],
+      customProfileDirs: [
+        { path: fixture.userDataDir, engine: "chromium", browserName: "Chrome Test" }
+      ],
       blocklistPath: fixture.blocklistPath
     });
     expect(afterSurgical.workers).toHaveLength(1);
@@ -273,7 +277,9 @@ describe("Chromium Binary Fixture Round-Trip", () => {
     const prefsAfterUnblock = JSON.parse(
       await fs.readFile(path.join(fixture.profileDir, "Preferences"), "utf8")
     );
-    expect(prefsAfterUnblock.profile.content_settings.exceptions.cookies[cookieKey]).toBeUndefined();
+    expect(
+      prefsAfterUnblock.profile.content_settings.exceptions.cookies[cookieKey]
+    ).toBeUndefined();
 
     // 4. Restore evil.example from Quarantine
     const quarantineEntries = await auditor.listQuarantine(fixture.quarantineDir);
@@ -285,7 +291,9 @@ describe("Chromium Binary Fixture Round-Trip", () => {
     expect(restoreRes.success).toBe(true);
 
     const afterRestore = await auditor.runAudit({
-      customProfileDirs: [{ path: fixture.userDataDir, engine: "chromium", browserName: "Chrome Test" }],
+      customProfileDirs: [
+        { path: fixture.userDataDir, engine: "chromium", browserName: "Chrome Test" }
+      ],
       blocklistPath: fixture.blocklistPath
     });
     expect(afterRestore.workers).toHaveLength(2);
@@ -303,7 +311,9 @@ describe("Chromium Binary Fixture Round-Trip", () => {
     expect(deleteAllRes.every((r) => r.success)).toBe(true);
 
     const afterDeleteAll = await auditor.runAudit({
-      customProfileDirs: [{ path: fixture.userDataDir, engine: "chromium", browserName: "Chrome Test" }],
+      customProfileDirs: [
+        { path: fixture.userDataDir, engine: "chromium", browserName: "Chrome Test" }
+      ],
       blocklistPath: fixture.blocklistPath
     });
     expect(afterDeleteAll.workers).toHaveLength(0);
@@ -420,8 +430,12 @@ describe("Chromium Binary Fixture Round-Trip", () => {
       customProfileDirs: [{ path: profileDir, engine: "chromium", browserName: "Brave Test" }]
     });
 
-    const mismatch = report.workers.find((w) => w.registration.origin === "https://mismatch.example")!;
-    const trulyEmpty = report.workers.find((w) => w.registration.origin === "https://truly-empty.example")!;
+    const mismatch = report.workers.find(
+      (w) => w.registration.origin === "https://mismatch.example"
+    )!;
+    const trulyEmpty = report.workers.find(
+      (w) => w.registration.origin === "https://truly-empty.example"
+    )!;
 
     expect(mismatch.registration.extractionStatus).toBe("unextracted");
     expect(mismatch.scan.threatLevel).toBe("UNEXTRACTED");
@@ -439,7 +453,9 @@ describe("Chromium Binary Fixture Round-Trip", () => {
     // 1. Cold scan -> 2 misses, 0 hits
     const auditor1 = new ServiceWorkerAuditor();
     const cold = await auditor1.runAudit({
-      customProfileDirs: [{ path: fixture.userDataDir, engine: "chromium", browserName: "Chrome Test" }],
+      customProfileDirs: [
+        { path: fixture.userDataDir, engine: "chromium", browserName: "Chrome Test" }
+      ],
       blocklistPath: fixture.blocklistPath,
       scanCachePath
     });
@@ -450,7 +466,9 @@ describe("Chromium Binary Fixture Round-Trip", () => {
     // 2. Fresh auditor instance (simulating app restart) -> 100% SHA-256 cache hits
     const auditor2 = new ServiceWorkerAuditor();
     const warm = await auditor2.runAudit({
-      customProfileDirs: [{ path: fixture.userDataDir, engine: "chromium", browserName: "Chrome Test" }],
+      customProfileDirs: [
+        { path: fixture.userDataDir, engine: "chromium", browserName: "Chrome Test" }
+      ],
       blocklistPath: fixture.blocklistPath,
       scanCachePath
     });
@@ -462,7 +480,11 @@ describe("Chromium Binary Fixture Round-Trip", () => {
     const evil = warm.workers.find((w) => w.registration.origin === "https://evil.example")!;
     const rem = await auditor2.removeWorker(
       evil,
-      { force: true, quarantineBaseDir: fixture.quarantineDir, blocklistPath: fixture.blocklistPath },
+      {
+        force: true,
+        quarantineBaseDir: fixture.quarantineDir,
+        blocklistPath: fixture.blocklistPath
+      },
       warm.profilesDiscovered
     );
     expect(rem.success).toBe(true);

@@ -2,10 +2,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { ClassicLevel } from "classic-level";
 import {
-  decodeRegistrationData,
-  decodeResourceRecord,
   type DecodedRegistrationData,
-  type DecodedResourceRecord
+  type DecodedResourceRecord,
+  decodeRegistrationData,
+  decodeResourceRecord
 } from "./proto.js";
 
 export interface RawLevelDbRegistration {
@@ -141,7 +141,9 @@ async function fallbackScanLevelDbFiles(
     return { registrations, warnings };
   }
 
-  const targetFiles = files.filter((f) => f.endsWith(".log") || f.endsWith(".ldb") || f.endsWith(".sst"));
+  const targetFiles = files.filter(
+    (f) => f.endsWith(".log") || f.endsWith(".ldb") || f.endsWith(".sst")
+  );
   const seenKeys = new Set<string>();
 
   for (const file of targetFiles) {

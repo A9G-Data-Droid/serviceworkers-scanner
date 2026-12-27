@@ -1,6 +1,6 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import crypto from "node:crypto";
 
 export interface FirefoxRegistrarEntry {
   /** Raw lines belonging to this record (without trailing '#') so atomic rewrites preserve untouched records verbatim */
@@ -21,8 +21,7 @@ export interface ParsedServiceWorkerTxt {
   entries: FirefoxRegistrarEntry[];
 }
 
-const UUID_REGEX =
-  /^\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?$/i;
+const UUID_REGEX = /^\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?$/i;
 
 /**
  * Extracts base origin and originAttributes suffix (e.g., `^partitionKey=...`)
@@ -59,15 +58,9 @@ function parsePrincipalLine(principalLine: string): {
  * sanitized directory name under `<profile>/storage/default/`.
  * E.g. `https://example.com:8443` -> `https+++example.com+8443`
  */
-export function originToGeckoStorageDirName(
-  origin: string,
-  originAttributesSuffix = ""
-): string {
+export function originToGeckoStorageDirName(origin: string, originAttributesSuffix = ""): string {
   // Firefox QuotaManager replaces ':', '/', and other special chars in origin with '+'
-  const sanitizedOrigin = origin
-    .replace("://", "+++")
-    .replace(/:/g, "+")
-    .replace(/\//g, "+");
+  const sanitizedOrigin = origin.replace("://", "+++").replace(/:/g, "+").replace(/\//g, "+");
   return `${sanitizedOrigin}${originAttributesSuffix}`;
 }
 
@@ -236,8 +229,7 @@ export async function removeRegistrationsFromServiceWorkerTxt(
   parsed.entries = parsed.entries.filter((entry) => {
     const shouldRemove = targets.some(
       (t) =>
-        entry.scope === t.scope &&
-        (!t.principalLine || entry.principalLine === t.principalLine)
+        entry.scope === t.scope && (!t.principalLine || entry.principalLine === t.principalLine)
     );
     return !shouldRemove;
   });

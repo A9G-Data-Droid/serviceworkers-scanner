@@ -1,19 +1,13 @@
+import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import snappyjs from "snappyjs";
-import { crc32c, decompressHttpBody, maskSnappyCrc32c } from "../adapter.js";
 import { decompressSnappyFramedWasm } from "../../wasm/scanner-wasm.js";
+import { decompressHttpBody } from "../adapter.js";
 
 // Snappy Framed Stream identifier chunk: 0xff 0x06 0x00 0x00 "sNaPpY"
 const SNAPPY_STREAM_IDENTIFIER = Buffer.from([
   0xff, 0x06, 0x00, 0x00, 0x73, 0x4e, 0x61, 0x50, 0x70, 0x59
 ]);
-
-const CHUNK_COMPRESSED = 0x00;
-const CHUNK_UNCOMPRESSED = 0x01;
-const CHUNK_PADDING = 0xfe;
-const CHUNK_STREAM_IDENTIFIER = 0xff;
-const MAX_UNCOMPRESSED_CHUNK_SIZE = 65536;
 
 export function isSnappyFramedStream(buf: Buffer): boolean {
   return (
@@ -34,52 +28,13 @@ export function decompressSnappyFramed(buf: Buffer): Buffer {
 }
 
 /**
- * Encodes raw bytes into a valid Snappy Framed Stream (used for Firefox binary fixture tests).
- */
-export function encodeSnappyFramed(raw: Buffer): Buffer {
-  const parts: Buffer[] = [SNAPPY_STREAM_IDENTIFIER];
-  let offset = 0;
-
-  while (offset < raw.length || offset === 0) {
-    const slice = raw.subarray(
-      offset,
-      Math.min(offset + MAX_UNCOMPRESSED_CHUNK_SIZE, raw.length)
-    );
-    offset += slice.length;
-
-    const checksum = maskSnappyCrc32c(crc32c(slice));
-    const compressed = Buffer.from(snappyjs.compress(slice));
-
-    const header = Buffer.alloc(8);
-    if (compressed.length < slice.length) {
-      const len = compressed.length + 4;
-      header[0] = CHUNK_COMPRESSED;
-      header[1] = len & 0xff;
-      header[2] = (len >>> 8) & 0xff;
-      header[3] = (len >>> 16) & 0xff;
-      header.writeUInt32LE(checksum, 4);
-      parts.push(header, compressed);
-    } else {
-      const len = slice.length + 4;
-      header[0] = CHUNK_UNCOMPRESSED;
-      header[1] = len & 0xff;
-      header[2] = (len >>> 8) & 0xff;
-      header[3] = (len >>> 16) & 0xff;
-      header.writeUInt32LE(checksum, 4);
-      parts.push(header, slice);
-    }
-
-    if (offset >= raw.length) break;
-  }
-
-  return Buffer.concat(parts);
-}
-
-/**
  * Normalizes a Firefox UUID string (with or without braces) to lowercase bare UUID.
  */
 export function normalizeFirefoxUuid(uuid: string): string {
-  return uuid.trim().replace(/^\{|\}$/g, "").toLowerCase();
+  return uuid
+    .trim()
+    .replace(/^\{|\}$/g, "")
+    .toLowerCase();
 }
 
 /**
@@ -121,7 +76,7 @@ export async function resolveMorgueFile(
   }
 
   // Fallback: scan all subdirectories of morgue/
-  let buckets;
+  let buckets: Dirent[];
   try {
     buckets = await fs.readdir(morgueDir, { withFileTypes: true });
   } catch {

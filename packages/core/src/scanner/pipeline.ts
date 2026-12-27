@@ -6,12 +6,11 @@ import type {
   ServiceWorkerRegistration
 } from "../types/index.js";
 import { analyzeScriptWasm } from "../wasm/scanner-wasm.js";
-import { runJsXRay } from "./xray-runner.js";
 import { computeScanResult } from "./scorer.js";
+import { runJsXRay } from "./xray-runner.js";
 
 export interface PipelineOptions {
   enableDeobfuscation?: boolean;
-  deobfuscationTimeoutMs?: number;
 }
 
 /**
@@ -127,7 +126,6 @@ export async function scanSourceCode(
     scriptUrl?: string;
     origin?: string;
     enableDeobfuscation?: boolean;
-    deobfuscationTimeoutMs?: number;
   }
 ): Promise<{ scan: ScanResult; script: ExtractedScript }> {
   const scriptUrl = params?.scriptUrl ?? "https://example.com/sw.js";
@@ -169,8 +167,7 @@ export async function scanSourceCode(
   };
 
   const scan = await scanServiceWorkerRegistration(fakeReg, {
-    enableDeobfuscation: params?.enableDeobfuscation ?? true,
-    deobfuscationTimeoutMs: params?.deobfuscationTimeoutMs ?? 5000
+    enableDeobfuscation: params?.enableDeobfuscation ?? true
   });
   return { scan, script };
 }

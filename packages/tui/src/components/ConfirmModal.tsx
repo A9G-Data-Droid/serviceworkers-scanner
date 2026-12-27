@@ -1,6 +1,6 @@
-import React from "react";
-import { Box, Text } from "ink";
 import type { AuditedServiceWorker } from "@sw-auditor/core";
+import { Box, Text } from "ink";
+import type React from "react";
 
 export interface ConfirmModalProps {
   mode: "delete-selected" | "delete-all" | "block-origin";
@@ -27,13 +27,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
         : `CONFIRM TIER-1 RE-INSTALL BLOCK`;
 
   return (
-    <Box
-      flexDirection="column"
-      borderStyle="double"
-      borderColor="red"
-      paddingX={2}
-      paddingY={1}
-    >
+    <Box flexDirection="column" borderStyle="double" borderColor="red" paddingX={2} paddingY={1}>
       <Text bold color="red">
         {title}
       </Text>
@@ -50,16 +44,16 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
                 • [{w.scan.threatLevel}] {w.registration.browserName} — {w.registration.scopeUrl}
               </Text>
             ))}
-            {targets.length > 6 && (
-              <Text dimColor>  ... and {targets.length - 6} more</Text>
-            )}
+            {targets.length > 6 && <Text dimColor> ... and {targets.length - 6} more</Text>}
           </Box>
           <Text color={blockAfterDelete ? "magenta" : "gray"}>
-            [{blockAfterDelete ? "x" : " "}] Also apply Tier-1 Re-Install Block (press 'b' to toggle)
+            [{blockAfterDelete ? "x" : " "}] Also apply Tier-1 Re-Install Block (press 'b' to
+            toggle)
           </Text>
           {blockAfterDelete && (
             <Text color="yellow" dimColor>
-              Note: Tier-1 blocking denies cookies & site storage for blocked origins (one-click unblock available).
+              Note: Tier-1 blocking denies cookies & site storage for blocked origins (one-click
+              unblock available).
             </Text>
           )}
         </Box>
@@ -69,9 +63,10 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             Apply Tier-1 profile-level block for origin: <Text bold>{originToBlock}</Text>
           </Text>
           <Text color="yellow">
-            Disclosure: Tier-1 blocking sets a profile cookie/storage deny rule in Chromium Preferences
-            and/or Firefox permissions.sqlite, which blocks both Service Worker registration and cookies
-            for this origin. You can unblock at any time from the Quarantine/Blocklist view ('q').
+            Disclosure: Tier-1 blocking sets a profile cookie/storage deny rule in Chromium
+            Preferences and/or Firefox permissions.sqlite, which blocks both Service Worker
+            registration and cookies for this origin. You can unblock at any time from the
+            Quarantine/Blocklist view ('q').
           </Text>
         </Box>
       )}

@@ -1,6 +1,6 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import crypto from "node:crypto";
 import type { DiscoveredProfile, DistributionChannel } from "../../types/index.js";
 
 async function pathExists(p: string): Promise<boolean> {

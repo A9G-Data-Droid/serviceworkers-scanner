@@ -1,8 +1,8 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { ScanResult, ServiceWorkerRegistration } from "../types/index.js";
 import { getDefaultScanCachePath } from "../platform/paths.js";
+import type { ScanResult, ServiceWorkerRegistration } from "../types/index.js";
 
 /**
  * Bump this constant whenever scanner probes, rules, deobfuscator, or scoring weights change
@@ -98,11 +98,7 @@ export class ScanResultCache {
     return this.memory.get(cacheKey);
   }
 
-  set(
-    cacheKey: string,
-    registration: ServiceWorkerRegistration,
-    scan: ScanResult
-  ): void {
+  set(cacheKey: string, registration: ServiceWorkerRegistration, scan: ScanResult): void {
     const deobfuscatedBySha256: Record<string, string> = {};
     for (const s of registration.scripts) {
       if (
@@ -125,10 +121,7 @@ export class ScanResultCache {
     this.dirty = true;
   }
 
-  applyCachedDeobfuscation(
-    registration: ServiceWorkerRegistration,
-    entry: CachedScanEntry
-  ): void {
+  applyCachedDeobfuscation(registration: ServiceWorkerRegistration, entry: CachedScanEntry): void {
     for (const s of registration.scripts) {
       if (s.sha256 && entry.deobfuscatedBySha256[s.sha256]) {
         s.deobfuscatedCode = entry.deobfuscatedBySha256[s.sha256];
@@ -162,10 +155,7 @@ export class ScanResultCache {
         entries: entriesObj
       };
 
-      const tmp = path.join(
-        dir,
-        `.scan-cache.json.tmp.${crypto.randomBytes(6).toString("hex")}`
-      );
+      const tmp = path.join(dir, `.scan-cache.json.tmp.${crypto.randomBytes(6).toString("hex")}`);
       await fs.writeFile(tmp, JSON.stringify(payload), "utf8");
       await fs.rename(tmp, target);
       this.dirty = false;

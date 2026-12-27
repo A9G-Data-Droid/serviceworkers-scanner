@@ -26,6 +26,10 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "resources": {
+      "../../core/dist": "sidecar/dist",
+      "../../core/wasm/sw_scanner_wasm.wasm": "sidecar/wasm/sw_scanner_wasm.wasm"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

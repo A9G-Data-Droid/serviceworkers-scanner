@@ -231,3 +231,39 @@ pub fn analyze_triage(script_url: &str, code: &str) -> (ScriptMetrics, Vec<ScanF
 
     (metrics, findings, should_deobfuscate)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ignores_non_printable_binary_and_html_escapes_but_flags_ascii_obfuscation() {
+        let benign = format!(
+            "const bin = \"{}\"; const html = \"\\u003cdiv\\u003e\\u0026\\u003d\";",
+            "\\x00\\x01\\x80\\xff".repeat(30)
+        );
+        let (metrics, findings, _) = analyze_triage("https://app.example/sw.js", &benign);
+        assert_eq!(metrics.hex_escape_count, 0);
+        assert_eq!(metrics.unicode_escape_count, 0);
+        assert!(findings.is_empty());
+
+        let obf = "const s = \"\\x65\\x76\\x61\\x6c\\x65\\x76\\x61\\x6c\\x65\\x76\\x61\\x6c\\x65\\x76\\x61\\x6c\";";
+        let (obf_metrics, obf_findings, should_deob) =
+            analyze_triage("https://evil.example/sw.js", obf);
+        assert_eq!(obf_metrics.hex_escape_count, 16);
+        assert!(should_deob);
+        assert!(obf_findings
+            .iter()
+            .any(|f| f.rule_id == "triage-heavy-string-escapes"));
+    }
+
+    #[test]
+    fn detects_known_pwa_frameworks() {
+        let code = "workbox.precaching.precacheAndRoute(__WB_MANIFEST); firebase.messaging();";
+        let (metrics, _, _) = analyze_triage("https://app.example/sw.js", code);
+        assert!(metrics.detected_frameworks.contains(&"Workbox".to_string()));
+        assert!(metrics
+            .detected_frameworks
+            .contains(&"Firebase Messaging".to_string()));
+    }
+}

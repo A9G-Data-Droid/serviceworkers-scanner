@@ -287,3 +287,126 @@ pub fn decompress_snappy_framed_bytes(input: &[u8]) -> Result<Vec<u8>, String> {
 
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build_simple_cache(key: &[u8], body: &[u8], corrupt_crc: bool) -> Vec<u8> {
+        let mut out = Vec::new();
+        // Header (24 bytes)
+        out.extend_from_slice(&SIMPLE_INITIAL_MAGIC.to_le_bytes());
+        out.extend_from_slice(&5u32.to_le_bytes());
+        out.extend_from_slice(&(key.len() as u32).to_le_bytes());
+        out.extend_from_slice(&ieee_crc32(key).to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        // Key + Stream 1 body
+        out.extend_from_slice(key);
+        out.extend_from_slice(body);
+        // EOF 1 (24 bytes, stream_size = 0 matching Chromium)
+        out.extend_from_slice(&SIMPLE_FINAL_MAGIC.to_le_bytes());
+        out.extend_from_slice(&FLAG_HAS_CRC32.to_le_bytes());
+        let crc = if corrupt_crc {
+            ieee_crc32(body) ^ 0xdead_beef
+        } else {
+            ieee_crc32(body)
+        };
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        // Stream 0 headers
+        let stream0 = b"\0\0\0\0HTTP/1.1 200 OK\0Content-Type: application/javascript\0Content-Encoding: gzip\0\0";
+        out.extend_from_slice(stream0);
+        // Optional 32-byte key SHA-256 placeholder
+        out.extend_from_slice(&[0xaa; 32]);
+        // EOF 0 (24 bytes)
+        out.extend_from_slice(&SIMPLE_FINAL_MAGIC.to_le_bytes());
+        out.extend_from_slice(&(FLAG_HAS_CRC32 | FLAG_HAS_KEY_SHA256).to_le_bytes());
+        out.extend_from_slice(&ieee_crc32(stream0).to_le_bytes());
+        out.extend_from_slice(&(stream0.len() as u32).to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out
+    }
+
+    fn build_snappy_framed(raw: &[u8], mozilla_crc: bool) -> Vec<u8> {
+        let mut out = SNAPPY_IDENTIFIER.to_vec();
+        let compressed = snap::raw::Encoder::new().compress_vec(raw).unwrap();
+        let raw_crc = raw_crc32c(raw);
+        let masked = mask_snappy_crc(if mozilla_crc { raw_crc } else { !raw_crc });
+        let chunk_len = compressed.len() + 4;
+        out.push(0x00);
+        out.push((chunk_len & 0xff) as u8);
+        out.push(((chunk_len >> 8) & 0xff) as u8);
+        out.push(((chunk_len >> 16) & 0xff) as u8);
+        out.extend_from_slice(&masked.to_le_bytes());
+        out.extend_from_slice(&compressed);
+        out
+    }
+
+    #[test]
+    fn parses_valid_and_corrupt_simple_cache_safely() {
+        let body = b"self.addEventListener('fetch', () => {});";
+        let valid = build_simple_cache(b"301", body, false);
+        let parsed = parse_simple_cache_bytes(&valid);
+        assert!(parsed.ok);
+        assert_eq!(parsed.key, "301");
+        assert_eq!(parsed.content_type.as_deref(), Some("application/javascript"));
+        assert_eq!(parsed.content_encoding.as_deref(), Some("gzip"));
+        assert_eq!(parsed.crc_valid, Some(true));
+        assert_eq!(
+            &valid[parsed.stream1_offset..parsed.stream1_offset + parsed.stream1_length],
+            body
+        );
+
+        let corrupt = build_simple_cache(b"301", body, true);
+        let parsed_corrupt = parse_simple_cache_bytes(&corrupt);
+        assert!(parsed_corrupt.ok);
+        assert_eq!(parsed_corrupt.crc_valid, Some(false));
+
+        // Truncated / wrong magic / absurd key_len never panics
+        assert!(!parse_simple_cache_bytes(b"short").ok);
+        let mut bad_key_len = valid.clone();
+        bad_key_len[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(!parse_simple_cache_bytes(&bad_key_len).ok);
+    }
+
+    #[test]
+    fn decompresses_rfc_and_mozilla_snappy_and_blocks_decompression_bombs() {
+        let payload = b"console.log('hello service worker');".repeat(30);
+        let rfc = build_snappy_framed(&payload, false);
+        assert_eq!(decompress_snappy_framed_bytes(&rfc).unwrap(), payload);
+
+        let moz = build_snappy_framed(&payload, true);
+        assert_eq!(decompress_snappy_framed_bytes(&moz).unwrap(), payload);
+
+        // Bad checksum fails cleanly
+        let mut bad_crc = rfc.clone();
+        bad_crc[14] ^= 0xff;
+        assert!(decompress_snappy_framed_bytes(&bad_crc).is_err());
+
+        // Unsupported chunk type fails cleanly
+        let mut bad_chunk = SNAPPY_IDENTIFIER.to_vec();
+        bad_chunk.extend_from_slice(&[0x42, 0x00, 0x00, 0x00]);
+        assert!(decompress_snappy_framed_bytes(&bad_chunk).is_err());
+
+        // Decompression bomb exceeding 32 MiB is rejected before exhausting memory
+        let mut bomb = SNAPPY_IDENTIFIER.to_vec();
+        let big_zeros = vec![0u8; 64 * 1024];
+        let compressed_64k = snap::raw::Encoder::new()
+            .compress_vec(&big_zeros)
+            .unwrap();
+        let masked = mask_snappy_crc(!raw_crc32c(&big_zeros));
+        let chunk_len = compressed_64k.len() + 4;
+        // 520 * 64 KiB = 32.5 MiB > 32 MiB limit
+        for _ in 0..520 {
+            bomb.push(0x00);
+            bomb.push((chunk_len & 0xff) as u8);
+            bomb.push(((chunk_len >> 8) & 0xff) as u8);
+            bomb.push(((chunk_len >> 16) & 0xff) as u8);
+            bomb.extend_from_slice(&masked.to_le_bytes());
+            bomb.extend_from_slice(&compressed_64k);
+        }
+        let err = decompress_snappy_framed_bytes(&bomb).unwrap_err();
+        assert!(err.contains("32 MiB"));
+    }
+}

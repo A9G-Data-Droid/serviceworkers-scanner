@@ -1,5 +1,12 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { Tier1ReinstallBlocker } from "../blocking/tier1-blocker.js";
+import { deleteRegistrationFromLevelDb } from "../browsers/chromium/leveldb.js";
+import { findSimpleCacheFilesForKeys } from "../browsers/chromium/simple-cache.js";
+import { purgeFirefoxCachesSqlite } from "../browsers/firefox/cache-sqlite.js";
+import { resolveMorgueFile } from "../browsers/firefox/morgue-snappy.js";
+import { removeRegistrationsFromServiceWorkerTxt } from "../browsers/firefox/registrar.js";
+import { checkProfileLock } from "../platform/process.js";
 import type {
   AuditedServiceWorker,
   ChromiumStorageLocator,
@@ -8,14 +15,7 @@ import type {
   RemovalOptions,
   RemovalResult
 } from "../types/index.js";
-import { checkProfileLock } from "../platform/process.js";
-import { deleteRegistrationFromLevelDb } from "../browsers/chromium/leveldb.js";
-import { findSimpleCacheFilesForKeys } from "../browsers/chromium/simple-cache.js";
-import { removeRegistrationsFromServiceWorkerTxt } from "../browsers/firefox/registrar.js";
-import { purgeFirefoxCachesSqlite } from "../browsers/firefox/cache-sqlite.js";
-import { resolveMorgueFile } from "../browsers/firefox/morgue-snappy.js";
 import { createQuarantineBackup } from "./quarantine.js";
-import { Tier1ReinstallBlocker } from "../blocking/tier1-blocker.js";
 
 async function pathExists(p: string): Promise<boolean> {
   try {
@@ -32,20 +32,11 @@ async function removeChromiumWorker(
   options: RemovalOptions
 ): Promise<{ quarantineId: string }> {
   // Backup the LevelDB directory and matched ScriptCache files for full reversibility
-  const cacheKeys = [
-    ...locator.resourceIds,
-    ...locator.resourceUrls,
-    locator.versionId
-  ].filter(Boolean);
-  const scriptCacheFiles = await findSimpleCacheFilesForKeys(
-    locator.scriptCacheDir,
-    cacheKeys
+  const cacheKeys = [...locator.resourceIds, ...locator.resourceUrls, locator.versionId].filter(
+    Boolean
   );
-  const realIndexPath = path.join(
-    locator.scriptCacheDir,
-    "index-dir",
-    "the-real-index"
-  );
+  const scriptCacheFiles = await findSimpleCacheFilesForKeys(locator.scriptCacheDir, cacheKeys);
+  const realIndexPath = path.join(locator.scriptCacheDir, "index-dir", "the-real-index");
 
   const pathsToBackup = [locator.levelDbDir, ...scriptCacheFiles];
   if (await pathExists(realIndexPath)) {
@@ -55,11 +46,7 @@ async function removeChromiumWorker(
     pathsToBackup.push(locator.cacheStorageDir);
   }
 
-  const quarantine = await createQuarantineBackup(
-    worker,
-    pathsToBackup,
-    options.quarantineBaseDir
-  );
+  const quarantine = await createQuarantineBackup(worker, pathsToBackup, options.quarantineBaseDir);
 
   // 1. Surgically remove ONLY this registration's keys from LevelDB
   await deleteRegistrationFromLevelDb(locator.levelDbDir, {
@@ -106,11 +93,7 @@ async function removeFirefoxWorker(
     }
   }
 
-  const quarantine = await createQuarantineBackup(
-    worker,
-    pathsToBackup,
-    options.quarantineBaseDir
-  );
+  const quarantine = await createQuarantineBackup(worker, pathsToBackup, options.quarantineBaseDir);
 
   // 1. Atomically rewrite serviceworker.txt removing only this registration
   await removeRegistrationsFromServiceWorkerTxt(locator.registrarFile, [

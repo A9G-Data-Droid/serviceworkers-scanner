@@ -63,13 +63,9 @@ async function resolveChromiumLocalizedName(
   if (!msgMatch || !extRootDir) return rawName;
 
   const targetKeyLower = msgMatch[1].toLowerCase();
-  const localeCandidates = [
-    defaultLocale,
-    "en",
-    "en_US",
-    "en-US",
-    "en_GB"
-  ].filter((v): v is string => Boolean(v));
+  const localeCandidates = [defaultLocale, "en", "en_US", "en-US", "en_GB"].filter(
+    (v): v is string => Boolean(v)
+  );
 
   // Also check any available locale directory if defaults don't match
   const localesDir = path.join(extRootDir, "_locales");
@@ -90,7 +86,11 @@ async function resolveChromiumLocalizedName(
       const clean = content.replace(/^\uFEFF/, "");
       const parsed = JSON.parse(clean) as Record<string, { message?: string }>;
       for (const [k, v] of Object.entries(parsed)) {
-        if (k.toLowerCase() === targetKeyLower && typeof v?.message === "string" && v.message.trim()) {
+        if (
+          k.toLowerCase() === targetKeyLower &&
+          typeof v?.message === "string" &&
+          v.message.trim()
+        ) {
           return v.message.trim();
         }
       }
@@ -248,7 +248,10 @@ export function parseFirefoxWebExtensionUuidsFromPrefsJs(
     const mapping = JSON.parse(innerJsonStr) as Record<string, string>;
     for (const [addonId, uuid] of Object.entries(mapping)) {
       if (typeof uuid === "string" && uuid.trim()) {
-        const norm = uuid.trim().replace(/^\{|\}$/g, "").toLowerCase();
+        const norm = uuid
+          .trim()
+          .replace(/^\{|\}$/g, "")
+          .toLowerCase();
         uuidToAddonId.set(norm, addonId);
       }
     }
@@ -291,9 +294,7 @@ export async function loadFirefoxExtensionMap(
         for (const addon of parsed.addons) {
           if (!addon?.id) continue;
           const name =
-            addon.defaultLocale?.name ||
-            addon.locales?.find((l) => l?.name)?.name ||
-            addon.id;
+            addon.defaultLocale?.name || addon.locales?.find((l) => l?.name)?.name || addon.id;
           addonMeta.set(addon.id, { name, version: addon.version });
         }
       }

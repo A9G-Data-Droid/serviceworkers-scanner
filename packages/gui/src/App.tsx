@@ -1,17 +1,14 @@
-import React, { useEffect, useMemo, useState } from "react";
 import {
   createColumnHelper,
   flexRender,
   getCoreRowModel,
   getSortedRowModel,
-  useReactTable,
-  type SortingState
+  type SortingState,
+  useReactTable
 } from "@tanstack/react-table";
-import {
-  formatIpcError,
-  sidecarApi,
-  type SidecarDiagnosticsView
-} from "./ipc";
+import type React from "react";
+import { useEffect, useMemo, useState } from "react";
+import { formatIpcError, type SidecarDiagnosticsView, sidecarApi } from "./ipc";
 import type {
   AuditedWorkerView,
   AuditReportView,
@@ -35,10 +32,12 @@ export const App: React.FC = () => {
   const [inspectedScriptIdx, setInspectedScriptIdx] = useState<number>(0);
   const [codeTab, setCodeTab] = useState<"findings" | "raw" | "deobfuscated">("findings");
   const [blockOnDelete, setBlockOnDelete] = useState(true);
+  const [pendingDelete, setPendingDelete] = useState<{
+    mode: "selected" | "all";
+    targets: AuditedWorkerView[];
+  } | null>(null);
   const [sorting, setSorting] = useState<SortingState>([]);
-  const [status, setStatus] = useState<string>(
-    "Initializing isolated stdio JSON-RPC sidecar..."
-  );
+  const [status, setStatus] = useState<string>("Initializing isolated stdio JSON-RPC sidecar...");
   const [busy, setBusy] = useState(false);
 
   const [sidecarError, setSidecarError] = useState<string | null>(null);
@@ -97,10 +96,7 @@ export const App: React.FC = () => {
     }
   };
 
-  const refreshAfterMutation = async (
-    affectedProfileDirs: string[],
-    prefix: string
-  ) => {
+  const refreshAfterMutation = async (affectedProfileDirs: string[], prefix: string) => {
     const [rep, q, b] = await Promise.all([
       sidecarApi.refreshProfiles(affectedProfileDirs),
       sidecarApi.listQuarantine(),
@@ -110,10 +106,7 @@ export const App: React.FC = () => {
     setQuarantine(q);
     setBlocked(b);
     setSelectedIds(new Set());
-    if (
-      inspectedId &&
-      !rep.workers.some((w) => w.registration.id === inspectedId)
-    ) {
+    if (inspectedId && !rep.workers.some((w) => w.registration.id === inspectedId)) {
       setInspectedId(rep.workers[0]?.registration.id ?? null);
     }
     setStatus(formatScanStatus(prefix, rep));
@@ -138,9 +131,7 @@ export const App: React.FC = () => {
 
   const inspectedWorker = useMemo(
     () =>
-      filteredWorkers.find((w) => w.registration.id === inspectedId) ??
-      filteredWorkers[0] ??
-      null,
+      filteredWorkers.find((w) => w.registration.id === inspectedId) ?? filteredWorkers[0] ?? null,
     [filteredWorkers, inspectedId]
   );
 
@@ -170,9 +161,7 @@ export const App: React.FC = () => {
       columnHelper.accessor((row) => row.scan.threatLevel, {
         id: "threatLevel",
         header: "Threat",
-        cell: (info) => (
-          <span className={`pill pill-${info.getValue()}`}>{info.getValue()}</span>
-        )
+        cell: (info) => <span className={`pill pill-${info.getValue()}`}>{info.getValue()}</span>
       }),
       columnHelper.accessor((row) => row.scan.score, {
         id: "score",
@@ -195,12 +184,9 @@ export const App: React.FC = () => {
             if (ext) {
               return (
                 <div>
-                  <span className="pill pill-EXT">EXT</span>{" "}
-                  <strong>{ext.name}</strong>
+                  <span className="pill pill-EXT">EXT</span> <strong>{ext.name}</strong>
                   {ext.version ? (
-                    <span style={{ color: "var(--muted)", marginLeft: 6 }}>
-                      v{ext.version}
-                    </span>
+                    <span style={{ color: "var(--muted)", marginLeft: 6 }}>v{ext.version}</span>
                   ) : null}
                   <div style={{ color: "var(--muted)", fontSize: 11, marginTop: 2 }}>
                     {row.original.registration.scopeUrl}
@@ -230,66 +216,53 @@ export const App: React.FC = () => {
     getSortedRowModel: getSortedRowModel()
   });
 
-  const handleDeleteSelected = async () => {
-    const ids =
+  const requestDeleteSelected = () => {
+    const targets =
       selectedIds.size > 0
-        ? Array.from(selectedIds)
+        ? filteredWorkers.filter((w) => selectedIds.has(w.registration.id))
         : inspectedWorker
-          ? [inspectedWorker.registration.id]
+          ? [inspectedWorker]
           : [];
-    if (ids.length === 0) return;
-    setBusy(true);
-    try {
-      const results = await sidecarApi.removeWorkers({
-        workerIds: ids,
-        blockAfterRemoval: blockOnDelete
-      });
-      const failed = results.filter((r) => !r.success);
-      if (failed.length > 0) {
-        setStatus(`Removal blocked: ${failed[0].error}`);
-      } else {
-        const affectedProfiles = Array.from(
-          new Set(
-            results
-              .map((r) => r.profileDir)
-              .filter((p): p is string => Boolean(p))
-          )
-        );
-        await refreshAfterMutation(
-          affectedProfiles,
-          `Removed ${results.length} Service Worker(s)`
-        );
-      }
-    } catch (err) {
-      const msg = formatIpcError(err);
-      setSidecarError(msg);
-      setStatus(`Error: ${msg}`);
-    } finally {
-      setBusy(false);
-    }
+    if (targets.length === 0) return;
+    setPendingDelete({ mode: "selected", targets });
   };
 
-  const handleDeleteAll = async () => {
+  const requestDeleteAll = () => {
     if (!report || report.workers.length === 0) return;
+    setPendingDelete({ mode: "all", targets: report.workers });
+  };
+
+  const executeConfirmedDelete = async () => {
+    if (!pendingDelete) return;
+    const { mode, targets } = pendingDelete;
+    setPendingDelete(null);
     setBusy(true);
     try {
-      const results = await sidecarApi.removeAll({
-        blockAfterRemoval: blockOnDelete
-      });
+      const results =
+        mode === "all"
+          ? await sidecarApi.removeAll({
+              blockAfterRemoval: blockOnDelete
+            })
+          : await sidecarApi.removeWorkers({
+              workerIds: targets.map((t) => t.registration.id),
+              blockAfterRemoval: blockOnDelete
+            });
       const failed = results.filter((r) => !r.success);
       if (failed.length > 0) {
-        setStatus(`Delete All halted: ${failed[0].error}`);
+        setStatus(
+          mode === "all"
+            ? `Delete All halted: ${failed[0].error}`
+            : `Removal blocked: ${failed[0].error}`
+        );
       } else {
         const affectedProfiles = Array.from(
-          new Set(
-            results
-              .map((r) => r.profileDir)
-              .filter((p): p is string => Boolean(p))
-          )
+          new Set(results.map((r) => r.profileDir).filter((p): p is string => Boolean(p)))
         );
         await refreshAfterMutation(
           affectedProfiles,
-          `Deleted all ${results.length} Service Worker(s)`
+          mode === "all"
+            ? `Deleted all ${results.length} Service Worker(s)`
+            : `Removed ${results.length} Service Worker(s)`
         );
       }
     } catch (err) {
@@ -314,24 +287,28 @@ export const App: React.FC = () => {
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           <button
+            type="button"
             className={activeTab === "audit" ? "primary" : ""}
             onClick={() => setActiveTab("audit")}
           >
             Audit ({report?.summary.totalWorkers ?? 0})
           </button>
           <button
+            type="button"
             className={activeTab === "quarantine" ? "primary" : ""}
             onClick={() => setActiveTab("quarantine")}
           >
             Quarantine ({quarantine.length})
           </button>
           <button
+            type="button"
             className={activeTab === "blocklist" ? "primary" : ""}
             onClick={() => setActiveTab("blocklist")}
           >
             Tier-1 Blocklist ({blocked.length})
           </button>
           <button
+            type="button"
             onClick={() => {
               const next = !showDiagnostics;
               setShowDiagnostics(next);
@@ -340,7 +317,7 @@ export const App: React.FC = () => {
           >
             {showDiagnostics ? "Hide Diagnostics" : "Diagnostics"}
           </button>
-          <button className="primary" disabled={busy} onClick={() => void runScan()}>
+          <button type="button" className="primary" disabled={busy} onClick={() => void runScan()}>
             {busy ? "Scanning..." : "Rescan"}
           </button>
         </div>
@@ -350,17 +327,24 @@ export const App: React.FC = () => {
         <section className={sidecarError ? "error-panel" : "diag-panel"}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <strong>
-              {sidecarError
-                ? "Sidecar Connection / Runtime Error"
-                : "Sidecar Runtime Diagnostics"}
+              {sidecarError ? "Sidecar Connection / Runtime Error" : "Sidecar Runtime Diagnostics"}
             </strong>
             <div style={{ display: "flex", gap: 8 }}>
-              <button className="primary" disabled={busy} onClick={() => void runScan()}>
+              <button
+                type="button"
+                className="primary"
+                disabled={busy}
+                onClick={() => void runScan()}
+              >
                 Retry Scan
               </button>
-              <button onClick={() => void loadDiagnostics()}>Refresh Diagnostics</button>
+              <button type="button" onClick={() => void loadDiagnostics()}>
+                Refresh Diagnostics
+              </button>
               {!sidecarError && (
-                <button onClick={() => setShowDiagnostics(false)}>Close</button>
+                <button type="button" onClick={() => setShowDiagnostics(false)}>
+                  Close
+                </button>
               )}
             </div>
           </div>
@@ -451,7 +435,10 @@ export const App: React.FC = () => {
               Browser:{" "}
               <select
                 value={browserFilter}
-                onChange={(e) => setBrowserFilter(e.target.value)}
+                onChange={(e) => {
+                  setBrowserFilter(e.target.value);
+                  setSelectedIds(new Set());
+                }}
               >
                 <option value="ALL">All Browsers</option>
                 {browserNames.map((b) => (
@@ -465,7 +452,10 @@ export const App: React.FC = () => {
               Threat:{" "}
               <select
                 value={threatFilter}
-                onChange={(e) => setThreatFilter(e.target.value)}
+                onChange={(e) => {
+                  setThreatFilter(e.target.value);
+                  setSelectedIds(new Set());
+                }}
               >
                 <option value="ALL">All Levels</option>
                 <option value="CRITICAL">CRITICAL</option>
@@ -485,16 +475,18 @@ export const App: React.FC = () => {
               Apply Tier-1 Re-Install Block on Delete
             </label>
             <button
+              type="button"
               className="danger"
               disabled={busy || (!inspectedWorker && selectedIds.size === 0)}
-              onClick={() => void handleDeleteSelected()}
+              onClick={requestDeleteSelected}
             >
               Delete Selected ({selectedIds.size || (inspectedWorker ? 1 : 0)})
             </button>
             <button
+              type="button"
               className="danger"
               disabled={busy || !report || report.workers.length === 0}
-              onClick={() => void handleDeleteAll()}
+              onClick={requestDeleteAll}
             >
               Delete All ({report?.workers.length ?? 0})
             </button>
@@ -506,17 +498,16 @@ export const App: React.FC = () => {
                 <div className="empty-state">
                   <h3>Scanning Local Browsers...</h3>
                   <p>
-                    Taking read-only snapshots of Chromium (Chrome, Brave, Edge, Vivaldi, Opera)
-                    and Gecko (Firefox, LibreWolf, Waterfox, Zen) profiles.
+                    Taking read-only snapshots of Chromium (Chrome, Brave, Edge, Vivaldi, Opera) and
+                    Gecko (Firefox, LibreWolf, Waterfox, Zen) profiles.
                   </p>
                 </div>
               ) : !report ? (
                 <div className="empty-state">
                   <h3>No Audit Report Loaded</h3>
                   <p>
-                    The Node.js sidecar could not complete a scan. Review the error and
-                    remediation steps in the diagnostics banner above, then click{" "}
-                    <strong>Retry Scan</strong>.
+                    The Node.js sidecar could not complete a scan. Review the error and remediation
+                    steps in the diagnostics banner above, then click <strong>Retry Scan</strong>.
                   </p>
                 </div>
               ) : filteredWorkers.length === 0 ? (
@@ -615,8 +606,7 @@ export const App: React.FC = () => {
                   <p>
                     {inspectedWorker.registration.extensionInfo && (
                       <>
-                        <strong>Extension:</strong>{" "}
-                        <span className="pill pill-EXT">EXT</span>{" "}
+                        <strong>Extension:</strong> <span className="pill pill-EXT">EXT</span>{" "}
                         <strong>{inspectedWorker.registration.extensionInfo.name}</strong>
                         {inspectedWorker.registration.extensionInfo.version
                           ? ` (v${inspectedWorker.registration.extensionInfo.version})`
@@ -651,29 +641,34 @@ export const App: React.FC = () => {
                   {blockOnDelete && (
                     <div className="notice">
                       Tier-1 blocking denies cookies &amp; site storage in browser profile settings
-                      to prevent Service Worker re-installation. Unblock anytime in Tier-1 Blocklist.
+                      to prevent Service Worker re-installation. Unblock anytime in Tier-1
+                      Blocklist.
                     </div>
                   )}
                   <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
                     <button
+                      type="button"
                       className={codeTab === "findings" ? "primary" : ""}
                       onClick={() => setCodeTab("findings")}
                     >
                       Findings ({inspectedWorker.scan.findings.length})
                     </button>
                     <button
+                      type="button"
                       className={codeTab === "raw" ? "primary" : ""}
                       onClick={() => setCodeTab("raw")}
                     >
                       Raw Code
                     </button>
                     <button
+                      type="button"
                       className={codeTab === "deobfuscated" ? "primary" : ""}
                       onClick={() => setCodeTab("deobfuscated")}
                     >
                       Deobfuscated
                     </button>
                     <button
+                      type="button"
                       onClick={() =>
                         void sidecarApi
                           .blockOrigin(inspectedWorker.registration.origin, "Blocked via GUI")
@@ -741,10 +736,10 @@ export const App: React.FC = () => {
                               )
                             ];
                           return codeTab === "deobfuscated"
-                            ? activeScript?.deobfuscatedCode ??
+                            ? (activeScript?.deobfuscatedCode ??
                                 activeScript?.rawCode ??
-                                "// Script unavailable"
-                            : activeScript?.rawCode ?? "// Script unavailable";
+                                "// Script unavailable")
+                            : (activeScript?.rawCode ?? "// Script unavailable");
                         })()}
                       </pre>
                     </>
@@ -789,6 +784,7 @@ export const App: React.FC = () => {
                     </td>
                     <td>
                       <button
+                        type="button"
                         disabled={busy}
                         onClick={() =>
                           void sidecarApi
@@ -843,13 +839,12 @@ export const App: React.FC = () => {
                     <td>{b.reason ?? "—"}</td>
                     <td>
                       <button
+                        type="button"
                         disabled={busy}
                         onClick={() =>
                           void sidecarApi
                             .unblockOrigin(b.origin)
-                            .then(() =>
-                              refreshAfterMutation([], `Unblocked ${b.origin}`)
-                            )
+                            .then(() => refreshAfterMutation([], `Unblocked ${b.origin}`))
                             .catch((err) => setStatus(`Unblock error: ${formatIpcError(err)}`))
                         }
                       >
@@ -861,6 +856,60 @@ export const App: React.FC = () => {
               </tbody>
             </table>
           )}
+        </div>
+      )}
+
+      {pendingDelete && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm removal"
+        >
+          <div className="modal-card">
+            <h2 style={{ marginTop: 0, color: "var(--critical)" }}>
+              {pendingDelete.mode === "all"
+                ? `Confirm Delete All (${pendingDelete.targets.length} Service Workers)`
+                : `Confirm Removal (${pendingDelete.targets.length} Service Worker${
+                    pendingDelete.targets.length === 1 ? "" : "s"
+                  })`}
+            </h2>
+            <p>
+              Targeted Service Workers will be backed up to reversible Quarantine before surgical
+              removal. Close affected browser(s) first so profile databases are not locked.
+            </p>
+            <ul className="modal-list">
+              {pendingDelete.targets.slice(0, 8).map((w) => (
+                <li key={w.registration.id}>
+                  <span className={`pill pill-${w.scan.threatLevel}`}>{w.scan.threatLevel}</span>{" "}
+                  <strong>{w.registration.browserName}</strong> — {w.registration.scopeUrl}
+                </li>
+              ))}
+              {pendingDelete.targets.length > 8 && (
+                <li style={{ color: "var(--muted)" }}>
+                  ... and {pendingDelete.targets.length - 8} more
+                </li>
+              )}
+            </ul>
+            {blockOnDelete && (
+              <div className="notice">
+                Tier-1 Re-Install Block is enabled: cookies &amp; site storage will be blocked for
+                the removed web origin(s). You can unblock anytime in the Tier-1 Blocklist tab.
+              </div>
+            )}
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
+              <button type="button" onClick={() => setPendingDelete(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="danger"
+                onClick={() => void executeConfirmedDelete()}
+              >
+                Confirm Removal
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

@@ -1,7 +1,6 @@
-import React from "react";
-import { describe, expect, it } from "vitest";
-import { render } from "ink-testing-library";
 import type { AuditReport } from "@sw-auditor/core";
+import { render } from "ink-testing-library";
+import { describe, expect, it } from "vitest";
 import { App } from "../src/App.js";
 import { parseCliArgs } from "../src/index.js";
 

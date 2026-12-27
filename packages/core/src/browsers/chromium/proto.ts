@@ -59,7 +59,9 @@ function toStringId(val: unknown): string {
  * Converts Chromium's WebKit/Windows epoch timestamp (microseconds since 1601-01-01)
  * into an ISO-8601 string if it falls in a reasonable range.
  */
-export function webkitMicrosecondsToIso(rawMicros: string | number | undefined): string | undefined {
+export function webkitMicrosecondsToIso(
+  rawMicros: string | number | undefined
+): string | undefined {
   if (!rawMicros) return undefined;
   const n = typeof rawMicros === "string" ? Number(rawMicros) : rawMicros;
   if (!Number.isFinite(n) || n <= 0) return undefined;

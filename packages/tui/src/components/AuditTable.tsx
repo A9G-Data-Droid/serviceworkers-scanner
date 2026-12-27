@@ -1,6 +1,6 @@
-import React from "react";
-import { Box, Text } from "ink";
 import type { AuditedServiceWorker, ThreatLevel } from "@sw-auditor/core";
+import { Box, Text } from "ink";
+import type React from "react";
 
 export type GroupMode = "threat" | "browser";
 
@@ -22,7 +22,7 @@ export function threatColor(level: ThreatLevel): string {
 }
 
 function padRight(str: string, width: number): string {
-  if (str.length >= width) return str.slice(0, width - 1) + "…";
+  if (str.length >= width) return `${str.slice(0, width - 1)}…`;
   return str + " ".repeat(width - str.length);
 }
 
@@ -62,7 +62,9 @@ export const AuditTable: React.FC<AuditTableProps> = ({
     <Box flexDirection="column" borderStyle="single" borderColor="gray" paddingX={1}>
       <Box>
         <Text bold color="white">
-          {"SEL THREAT      SCR BROWSER           ORIGIN / SCOPE                         SCRIPTS BLOCK"}
+          {
+            "SEL THREAT      SCR BROWSER           ORIGIN / SCOPE                         SCRIPTS BLOCK"
+          }
         </Text>
       </Box>
       <Text dimColor>{"─".repeat(92)}</Text>
@@ -81,10 +83,7 @@ export const AuditTable: React.FC<AuditTableProps> = ({
 
         const threatLabel = padRight(worker.scan.threatLevel, 11);
         const scoreLabel = String(worker.scan.score).padStart(3, " ");
-        const browserLabel = padRight(
-          `${worker.registration.browserName}`,
-          18
-        );
+        const browserLabel = padRight(`${worker.registration.browserName}`, 18);
         const displayOrigin = worker.registration.extensionInfo
           ? `[EXT] ${worker.registration.extensionInfo.name} (${worker.registration.extensionInfo.id.slice(0, 8)}…)`
           : worker.registration.scopeUrl || worker.registration.origin;
@@ -99,7 +98,12 @@ export const AuditTable: React.FC<AuditTableProps> = ({
           <Box key={worker.registration.id} flexDirection="column">
             {showGroupHeader && (
               <Box marginTop={offset === 0 ? 0 : 1}>
-                <Text bold color={groupMode === "threat" ? threatColor(worker.scan.threatLevel) : "blueBright"}>
+                <Text
+                  bold
+                  color={
+                    groupMode === "threat" ? threatColor(worker.scan.threatLevel) : "blueBright"
+                  }
+                >
                   ▸ {groupKey}
                 </Text>
               </Box>
@@ -108,23 +112,24 @@ export const AuditTable: React.FC<AuditTableProps> = ({
               <Text inverse={isCursor} color={isCursor ? "white" : undefined}>
                 {isSelected ? "[x] " : "[ ] "}
               </Text>
-              <Text
-                inverse={isCursor}
-                bold
-                color={threatColor(worker.scan.threatLevel)}
-              >
+              <Text inverse={isCursor} bold color={threatColor(worker.scan.threatLevel)}>
                 {threatLabel}
               </Text>
-              <Text inverse={isCursor}>{" "}{scoreLabel}{"  "}</Text>
+              <Text inverse={isCursor}>
+                {" "}
+                {scoreLabel}
+                {"  "}
+              </Text>
               <Text inverse={isCursor} color="cyan">
                 {browserLabel}
               </Text>
-              <Text inverse={isCursor}>{" "}{originLabel}{" "}</Text>
+              <Text inverse={isCursor}> {originLabel} </Text>
               <Text inverse={isCursor} dimColor={!isCursor}>
                 {scriptsLabel}
               </Text>
               <Text inverse={isCursor} color={worker.isBlockedTier1 ? "magenta" : "gray"}>
-                {" "}{blockLabel}
+                {" "}
+                {blockLabel}
               </Text>
             </Box>
           </Box>
@@ -135,9 +140,7 @@ export const AuditTable: React.FC<AuditTableProps> = ({
         <Text dimColor>
           Showing {start + 1}-{end} of {workers.length} workers | Selected: {selectedIds.size}
         </Text>
-        <Text dimColor>
-          Grouped by: {groupMode === "threat" ? "Threat Level" : "Browser"}
-        </Text>
+        <Text dimColor>Grouped by: {groupMode === "threat" ? "Threat Level" : "Browser"}</Text>
       </Box>
     </Box>
   );

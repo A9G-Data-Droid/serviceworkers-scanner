@@ -146,9 +146,10 @@ describe("6-Stage Local Scanner — Precision, Recall & Zero-Network Corpus", ()
       ["google-messages", benignGoogleMessages, "https://messages.google.com"]
     ] as const) {
       const { scan } = await scanSourceCode(code, { origin });
-      expect(["CLEAN", "LOW"], `Expected ${label} SW to be CLEAN/LOW, got ${scan.threatLevel} (${scan.score}): ${JSON.stringify(scan.findings.map(f => [f.ruleId, f.weight]))}`).toContain(
-        scan.threatLevel
-      );
+      expect(
+        ["CLEAN", "LOW"],
+        `Expected ${label} SW to be CLEAN/LOW, got ${scan.threatLevel} (${scan.score}): ${JSON.stringify(scan.findings.map((f) => [f.ruleId, f.weight]))}`
+      ).toContain(scan.threatLevel);
     }
   });
 

@@ -1,8 +1,9 @@
 import crypto from "node:crypto";
+import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { crc32, decompressHttpBody } from "../adapter.js";
 import { parseSimpleCacheWasm } from "../../wasm/scanner-wasm.js";
+import { crc32, decompressHttpBody } from "../adapter.js";
 
 // Chromium net/disk_cache/simple/simple_entry_format.h constants
 export const SIMPLE_INITIAL_MAGIC_NUMBER = 0xfcfb6d1ba7725c30n;
@@ -34,49 +35,6 @@ export function computeSimpleCacheEntryHash(key: string): string {
   const sha1 = crypto.createHash("sha1").update(key, "utf8").digest();
   const hashVal = sha1.readBigUInt64LE(0);
   return hashVal.toString(16).padStart(16, "0");
-}
-
-/**
- * Parses HTTP response headers embedded in Stream 0 (Chromium HttpResponseInfo Pickle).
- * Chromium stores null-separated header lines starting with "HTTP/1.1 200 OK\0Header: Value\0...".
- */
-function parseStream0Headers(stream0: Buffer): {
-  raw?: string;
-  contentType?: string;
-  contentEncoding?: string;
-} {
-  if (stream0.length === 0) return {};
-
-  // Locate "HTTP/" marker inside the Pickle payload
-  const httpIdx = stream0.indexOf(Buffer.from("HTTP/"));
-  if (httpIdx === -1) return {};
-
-  const slice = stream0.subarray(httpIdx);
-  // Headers are null-terminated strings ending at double null (\0\0)
-  const doubleNull = slice.indexOf(Buffer.from([0x00, 0x00]));
-  const headerBuf = doubleNull !== -1 ? slice.subarray(0, doubleNull) : slice;
-  const lines = headerBuf
-    .toString("latin1")
-    .split("\0")
-    .map((l) => l.trim())
-    .filter(Boolean);
-
-  let contentType: string | undefined;
-  let contentEncoding: string | undefined;
-  for (const line of lines) {
-    const colon = line.indexOf(":");
-    if (colon <= 0) continue;
-    const name = line.slice(0, colon).trim().toLowerCase();
-    const val = line.slice(colon + 1).trim();
-    if (name === "content-type") contentType = val;
-    if (name === "content-encoding") contentEncoding = val;
-  }
-
-  return {
-    raw: lines.join("\n"),
-    contentType,
-    contentEncoding
-  };
 }
 
 /**
@@ -179,7 +137,7 @@ export async function readSimpleCacheDirectory(
   scriptCacheDir: string
 ): Promise<Map<string, SimpleCacheEntry>> {
   const map = new Map<string, SimpleCacheEntry>();
-  let entries;
+  let entries: Dirent[];
   try {
     entries = await fs.readdir(scriptCacheDir, { withFileTypes: true });
   } catch {
@@ -215,7 +173,7 @@ export async function findSimpleCacheFilesForKeys(
   const targetKeys = new Set(keys);
   const matchedFiles: string[] = [];
 
-  let entries;
+  let entries: Dirent[];
   try {
     entries = await fs.readdir(scriptCacheDir, { withFileTypes: true });
   } catch {

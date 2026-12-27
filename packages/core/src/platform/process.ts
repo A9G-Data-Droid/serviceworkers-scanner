@@ -1,6 +1,6 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { BrowserDefinition, RunningProcessInfo } from "../types/index.js";
 import { BROWSER_REGISTRY, getBrowserDefinition } from "./browser-registry.js";
@@ -131,10 +131,15 @@ async function listWindowsProcesses(): Promise<RawProcessEntry[]> {
 export async function detectRunningBrowserProcesses(
   browserIds?: string[]
 ): Promise<RunningProcessInfo[]> {
-  const platform = process.platform === "win32" ? "win32" : "linux";
-  const raw =
-    platform === "win32" ? await listWindowsProcesses() : await listLinuxProcesses();
-  return matchBrowserProcesses(raw, browserIds, platform);
+  if (process.platform === "win32") {
+    const raw = await listWindowsProcesses();
+    return matchBrowserProcesses(raw, browserIds, "win32");
+  }
+  if (process.platform === "linux") {
+    const raw = await listLinuxProcesses();
+    return matchBrowserProcesses(raw, browserIds, "linux");
+  }
+  return [];
 }
 
 /**

@@ -1,6 +1,6 @@
-import React from "react";
-import { Box, Text } from "ink";
 import type { AuditedServiceWorker } from "@sw-auditor/core";
+import { Box, Text } from "ink";
+import type React from "react";
 import { threatColor } from "./AuditTable.js";
 
 export interface InspectorPaneProps {
@@ -36,13 +36,22 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
   const visibleLines = codeLines.slice(codeScrollOffset, codeScrollOffset + 12);
 
   return (
-    <Box flexDirection="column" borderStyle="single" borderColor={threatColor(scan.threatLevel)} paddingX={1}>
+    <Box
+      flexDirection="column"
+      borderStyle="single"
+      borderColor={threatColor(scan.threatLevel)}
+      paddingX={1}
+    >
       <Box justifyContent="space-between">
         <Text bold color={threatColor(scan.threatLevel)}>
           INSPECTOR — {scan.threatLevel} (Score: {scan.score}/100)
         </Text>
         <Text dimColor>
-          [{showCode ? "Code View (c: Findings, v: Raw/Deobf, [/]: Scroll)" : "Findings View (c: Code)"}]
+          [
+          {showCode
+            ? "Code View (c: Findings, v: Raw/Deobf, [/]: Scroll)"
+            : "Findings View (c: Code)"}
+          ]
         </Text>
       </Box>
 
@@ -55,8 +64,8 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
       )}
       <Text>
         <Text bold>Browser:</Text> {registration.browserName} ({registration.profileName}) |{" "}
-        <Text bold>Origin:</Text> {registration.origin} |{" "}
-        <Text bold>Tier-1 Block:</Text> {worker.isBlockedTier1 ? "ACTIVE" : "None"}
+        <Text bold>Origin:</Text> {registration.origin} | <Text bold>Tier-1 Block:</Text>{" "}
+        {worker.isBlockedTier1 ? "ACTIVE" : "None"}
       </Text>
       <Text dimColor>
         Scope: {registration.scopeUrl} | Script: {registration.scriptUrl}
@@ -71,9 +80,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
 
       {registration.extractionNotes.length > 0 && (
         <Box flexDirection="column" marginTop={0}>
-          <Text color="magenta">
-            Extraction notes: {registration.extractionNotes.join(" | ")}
-          </Text>
+          <Text color="magenta">Extraction notes: {registration.extractionNotes.join(" | ")}</Text>
         </Box>
       )}
 
@@ -88,7 +95,10 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
             scan.findings.slice(0, 6).map((f) => (
               <Box key={f.id} flexDirection="column" marginBottom={0}>
                 <Text>
-                  <Text bold color={f.severity === "CRITICAL" || f.severity === "HIGH" ? "red" : "yellow"}>
+                  <Text
+                    bold
+                    color={f.severity === "CRITICAL" || f.severity === "HIGH" ? "red" : "yellow"}
+                  >
                     [{f.severity}]
                   </Text>{" "}
                   <Text bold>{f.title}</Text>{" "}
@@ -97,9 +107,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
                     {f.location ? `, L${f.location.line}` : ""})
                   </Text>
                 </Text>
-                {f.snippet && (
-                  <Text dimColor>  ↳ {f.snippet.slice(0, 96)}</Text>
-                )}
+                {f.snippet && <Text dimColor> ↳ {f.snippet.slice(0, 96)}</Text>}
               </Box>
             ))
           )}
@@ -111,7 +119,9 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
             scan.indicatorsOfCompromise.domains.length > 0) && (
             <Box marginTop={1}>
               <Text>
-                <Text bold color="yellow">IoCs:</Text>{" "}
+                <Text bold color="yellow">
+                  IoCs:
+                </Text>{" "}
                 {scan.indicatorsOfCompromise.ips.length > 0
                   ? `IPs=[${scan.indicatorsOfCompromise.ips.slice(0, 4).join(", ")}] `
                   : ""}
@@ -124,10 +134,8 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
         <Box flexDirection="column" marginTop={1}>
           <Text bold>
             {mainScript ? mainScript.url : "No script"} —{" "}
-            {showDeobfuscated && mainScript?.deobfuscatedCode
-              ? "DEOBFUSCATED"
-              : "RAW"}{" "}
-            (Lines {codeScrollOffset + 1}-{Math.min(codeLines.length, codeScrollOffset + 12)} of{" "}
+            {showDeobfuscated && mainScript?.deobfuscatedCode ? "DEOBFUSCATED" : "RAW"} (Lines{" "}
+            {codeScrollOffset + 1}-{Math.min(codeLines.length, codeScrollOffset + 12)} of{" "}
             {codeLines.length})
           </Text>
           {visibleLines.map((line, i) => (
