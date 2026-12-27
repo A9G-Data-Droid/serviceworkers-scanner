@@ -1,0 +1,29 @@
+{
+  "name": "serviceworkers-scanner",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local-first cross-platform Service Worker security auditor with TUI and isolated Tauri v2 GUI",
+  "type": "module",
+  "engines": {
+    "node": ">=26.14.0"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build:wasm": "cargo build --manifest-path packages/scanner-wasm/Cargo.toml --target wasm32-unknown-unknown --release && node -e \"const fs=require('fs');fs.mkdirSync('packages/core/wasm',{recursive:true});fs.copyFileSync('packages/scanner-wasm/target/wasm32-unknown-unknown/release/sw_scanner_wasm.wasm','packages/core/wasm/sw_scanner_wasm.wasm');\"",
+    "build": "npm run build -w @sw-auditor/core && npm run build -w @sw-auditor/tui && npm run build -w @sw-auditor/gui",
+    "typecheck": "npm run typecheck -w @sw-auditor/core && npm run typecheck -w @sw-auditor/tui && npm run typecheck -w @sw-auditor/gui",
+    "test": "vitest run",
+    "test:fixtures": "vitest run packages/core/tests/fixtures",
+    "test:corpus": "vitest run packages/core/tests/corpus",
+    "start": "node packages/tui/dist/index.js",
+    "gui:dev": "npm run tauri:dev -w @sw-auditor/gui",
+    "gui:build": "npm run build -w @sw-auditor/core && npm run tauri:build -w @sw-auditor/gui"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3",
+    "vitest": "^5.1.2"
+  }
+}

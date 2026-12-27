@@ -1,0 +1,30 @@
+{
+  "name": "@sw-auditor/core",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./rpc": {
+      "types": "./dist/rpc/stdio-server.d.ts",
+      "import": "./dist/rpc/stdio-server.js"
+    }
+  },
+  "bin": {
+    "sw-auditor-sidecar": "./dist/rpc/stdio-server.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@nodesecure/js-x-ray": "^17.0.0",
+    "classic-level": "^3.0.0",
+    "protobufjs": "^7.4.0",
+    "snappyjs": "^0.7.0"
+  }
+}
