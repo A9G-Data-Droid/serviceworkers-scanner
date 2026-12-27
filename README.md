@@ -27,7 +27,8 @@ A **local-first, cross-platform (Linux & Windows)** security auditing tool that 
 ## Requirements
 
 - **Node.js `v26.14.0+`** (uses built-in `node:sqlite`)
-- *(Optional, for native desktop binary)* Rust toolchain + platform Tauri v2 WebView dependencies
+- **Rust toolchain** with the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`) — builds `sw_scanner_wasm.wasm` automatically during `npm run build` / `npm test`
+- *(Optional, for native desktop binary)* Platform Tauri v2 WebView dependencies
 
 ## Quick Start
 

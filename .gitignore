@@ -6,3 +6,5 @@ coverage/
 packages/gui/src-tauri/target/
 packages/gui/dist/
 packages/scanner-wasm/target/
+packages/core/wasm/
+*.wasm

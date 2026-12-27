@@ -21,19 +21,34 @@ jobs:
       - name: Run Rust unit tests
         run: cargo test --manifest-path packages/scanner-wasm/Cargo.toml
       - name: Build WASM release binary
-        run: cargo build --manifest-path packages/scanner-wasm/Cargo.toml --target wasm32-unknown-unknown --release
+        run: node scripts/build-wasm.mjs --force
+      - name: Upload built WASM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sw-scanner-wasm
+          path: packages/core/wasm/sw_scanner_wasm.wasm
 
   node-ts:
     runs-on: ubuntu-latest
+    needs: rust-wasm
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "26.x"
           cache: npm
+      - name: Download built WASM artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: sw-scanner-wasm
+          path: packages/core/wasm
       - run: npm ci
       - run: npm run lint
       - run: npm run format:check
       - run: npm run typecheck
       - run: npm run build
+        env:
+          SW_AUDITOR_SKIP_WASM_BUILD: "1"
       - run: npm test
+        env:
+          SW_AUDITOR_SKIP_WASM_BUILD: "1"
